@@ -22,7 +22,9 @@ dependencies:
   camera: ^0.12.2
   camera_windows: ^0.3.0+1
   # Android 上摄像头权限得自己问，camera 插件不会弹系统对话框。
-  permission_handler: ^13.0.2
+  # 钉在 11.x：13.x 的 Android 实现要求 compileSdk 37，而 Flutter 现在
+  # 只给到 36（AGP 9.1 的推荐上限也是 36），升上去会直接构建失败。
+  permission_handler: ^11.4.0
 
 dev_dependencies:
   flutter_test:
