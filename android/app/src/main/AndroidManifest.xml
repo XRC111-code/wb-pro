@@ -1,4 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 视频展台：一体机/平板上的摄像头。required=false，没摄像头的机器
+         也能装，展台里会给出提示而不是变成「此应用与您的设备不兼容」。 -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <application
         android:label="wb-pro"
         android:name="${applicationName}"

@@ -14,6 +14,7 @@ class WbActions {
     required this.exportPng,
     required this.exportSvg,
     required this.importImage,
+    required this.openStage,
     required this.renameDocument,
     required this.showShortcuts,
     required this.showAbout,
@@ -46,6 +47,7 @@ class WbActions {
   final VoidCallback exportPng;
   final VoidCallback exportSvg;
   final VoidCallback importImage;
+  final VoidCallback openStage;
   final VoidCallback renameDocument;
   final VoidCallback showShortcuts;
   final VoidCallback showAbout;

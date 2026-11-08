@@ -105,6 +105,7 @@ class ToolRail extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onImportImage,
+    this.onOpenStage,
     this.onOpenInspector,
     this.inspectorOpen = false,
     this.onUndo,
@@ -116,6 +117,9 @@ class ToolRail extends StatefulWidget {
 
   final EditorController controller;
   final VoidCallback onImportImage;
+
+  /// 非空时在「图片」右边追加「展台」卡片。
+  final VoidCallback? onOpenStage;
 
   /// 非空时在末尾追加「样式」按钮。
   final VoidCallback? onOpenInspector;
@@ -215,6 +219,15 @@ class _ToolRailState extends State<ToolRail> {
       tooltip: '插入图片',
       onTap: widget.onImportImage,
     ));
+    if (widget.onOpenStage != null) {
+      cards.add(WbToolCard(
+        icon: Icons.videocam_outlined,
+        label: '展台',
+        selected: false,
+        tooltip: '视频展台  Ctrl+Shift+V',
+        onTap: widget.onOpenStage,
+      ));
+    }
     if (widget.onOpenInspector != null) {
       cards.add(WbToolCard(
         icon: Icons.tune,

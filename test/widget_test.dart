@@ -5,6 +5,7 @@ import 'package:wb_pro/app.dart';
 import 'package:wb_pro/model/canvas_style.dart';
 import 'package:wb_pro/ui/canvas_view.dart';
 import 'package:wb_pro/ui/layer_panel.dart';
+import 'package:wb_pro/ui/stage_view.dart';
 import 'package:wb_pro/ui/widgets.dart';
 
 Future<void> _pumpApp(WidgetTester tester) async {
@@ -48,10 +49,10 @@ void main() {
     // 顶栏删掉后，文档名搬到「菜单」弹层的顶部，初始界面不再常驻显示。
     expect(find.text('未命名白板'), findsNothing);
     expect(find.text('空白画布'), findsOneWidget);
-    // 底栏共 18 张卡片：中组 13（11 个工具 + 图片 + 样式）+ 左组 2（菜单/保存）
-    // + 右组 3（撤销/清屏/更多）。数量固定：不可用的卡片只变灰
+    // 底栏共 19 张卡片：中组 14（11 个工具 + 图片 + 展台 + 样式）+ 左组 2
+    // （菜单/保存）+ 右组 3（撤销/清屏/更多）。数量固定：不可用的卡片只变灰
     // （enabled: false），不摘除 —— 工具条不该随状态改变形状。
-    expect(find.byType(WbToolCard), findsNWidgets(18));
+    expect(find.byType(WbToolCard), findsNWidgets(19));
     expect(find.text('0 个元素'), findsOneWidget);
 
     await tester.tap(_toolButton('菜单'));
@@ -268,6 +269,25 @@ void main() {
     expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
   });
 
+  testWidgets('视频展台能全屏打开，没有摄像头时给出能操作的提示', (tester) async {
+    await _pumpApp(tester);
+
+    await tester.tap(_toolButton('展台'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(StageView), findsOneWidget);
+    // 测试环境里没有摄像头插件，走到「不支持」那张卡片——重点是不能崩，
+    // 也不能把人留在转圈里。
+    expect(find.text('这里打不开摄像头'), findsOneWidget);
+    expect(find.text('返回画布'), findsOneWidget);
+
+    await tester.tap(find.text('返回画布'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(StageView), findsNothing);
+  });
+
   testWidgets('窄屏切换到底部工具条', (tester) async {
     tester.view.physicalSize = const Size(600, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -276,8 +296,8 @@ void main() {
     await tester.pumpWidget(const WbApp());
     await tester.pumpAndSettle();
 
-    // 紧凑模式只收顶栏，底栏仍是完整的 18 张卡片。
-    expect(find.byType(WbToolCard), findsNWidgets(18));
+    // 紧凑模式同样保留完整的 19 张卡片（含「展台」）。
+    expect(find.byType(WbToolCard), findsNWidgets(19));
     expect(find.text('空白画布'), findsOneWidget);
   });
 }

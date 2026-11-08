@@ -13,14 +13,17 @@ import '../io/export_png.dart';
 import '../io/export_svg.dart';
 import '../model/canvas_style.dart';
 import '../model/element.dart';
+import '../model/stage_frame.dart';
 import '../render/painting.dart';
 import '../state/editor_controller.dart';
+import '../state/stage_controller.dart';
 import '../util/id.dart';
 import 'actions.dart';
 import 'canvas_view.dart';
 import 'inspector_panel.dart';
 import 'layer_panel.dart';
 import 'shortcut_sheet.dart';
+import 'stage_view.dart';
 import 'status_bar.dart';
 import 'text_overlay.dart';
 import 'theme.dart';
@@ -56,7 +59,9 @@ class _HomePageState extends State<HomePage> {
   Timer? _autosaveTimer;
   bool _inspectorOpen = true;
   bool _layersOpen = false;
+  bool _stageOpen = false;
   bool _busy = false;
+  late final StageController _stage;
 
   WbDocument? _recovery;
 
@@ -64,6 +69,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _controller = EditorController();
+    _stage = StageController();
     // 先定底色再挂监听：这一步会顺带把默认笔色翻到能看清的一面，但它不是
     // 用户的编辑，不该触发自动保存。
     _controller.setCanvasColor(widget.initialCanvasColor, markDirty: false);
@@ -77,7 +83,48 @@ class _HomePageState extends State<HomePage> {
     _autosaveTimer?.cancel();
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
+    _stage.dispose();
     super.dispose();
+  }
+
+  // ── 视频展台 ───────────────────────────────────────────────────────────────
+
+  void _openStage() {
+    if (_stageOpen) return;
+    setState(() => _stageOpen = true);
+  }
+
+  Future<void> _closeStage() async {
+    if (!_stageOpen) return;
+    setState(() => _stageOpen = false);
+    await _stage.stop();
+  }
+
+  /// 抓拍进画布：插在视口中央，长边不超过 640 世界单位。
+  ///
+  /// 640 是「一屏能看全一页 A4」和「文字还认得出」之间的折中：再小就得靠
+  /// 缩放看字，再大一次展台抓拍就顶满整块画布。抓完自动选中，方便立刻拖动。
+  Future<void> _captureStage(StageShot shot) async {
+    const maxSide = 640.0;
+    final scale = math.min(1.0, maxSide / math.max(shot.size.width, shot.size.height));
+    final size = Size(shot.size.width * scale, shot.size.height * scale);
+    final viewport = _controller.viewport;
+    final center = viewport.size.isEmpty
+        ? Offset.zero
+        : viewport.toWorld(Offset(viewport.size.width / 2, viewport.size.height / 2));
+
+    final element = ImageElement(
+      id: newId('el'),
+      frame: Rect.fromCenter(center: center, width: size.width, height: size.height),
+      bytes: shot.bytes,
+      mimeType: 'image/png',
+      label: '展台 ${DateTime.now().toString().substring(0, 16)}',
+    );
+    _controller.addElement(element);
+    _controller.selectOnly(element.id);
+    ImageRegistry.ensure(element, () {});
+    // 展台自己会显示「已插入画布」，这里再来一条就会压在它的工具条上。
+    if (!_stageOpen) _notice('已抓拍到画布');
   }
 
   // ── 自动保存 ───────────────────────────────────────────────────────────────
@@ -536,6 +583,7 @@ class _HomePageState extends State<HomePage> {
         exportPng: _exportPng,
         exportSvg: _exportSvg,
         importImage: _importImage,
+        openStage: _openStage,
         renameDocument: _renameDocument,
         showShortcuts: () => showShortcutsDialog(context),
         showAbout: () => showAboutWbPro(context),
@@ -656,6 +704,7 @@ class _HomePageState extends State<HomePage> {
     );
 
     // 视图
+    bind(LogicalKeyboardKey.keyV, _openStage, ctrl: true, shift: true);
     bind(LogicalKeyboardKey.keyL, () => setState(() => _layersOpen = !_layersOpen),
         ctrl: true, shift: true);
     bind(
@@ -690,7 +739,9 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       body: CallbackShortcuts(
         bindings: _editingId == null
-            ? _bindings()
+            // 展台全屏盖住画布时不接画布快捷键，否则在展台里按 R 会顺手把
+            // 画布工具切成矩形。
+            ? (_stageOpen ? const <ShortcutActivator, VoidCallback>{} : _bindings())
             : const <ShortcutActivator, VoidCallback>{},
         child: Focus(
           autofocus: true,
@@ -812,6 +863,7 @@ class _HomePageState extends State<HomePage> {
                         child: ToolRail(
                           controller: _controller,
                           onImportImage: _importImage,
+                          onOpenStage: _openStage,
                           inspectorOpen: showInspector,
                           onOpenInspector: () {
                             if (compact) {
@@ -842,6 +894,15 @@ class _HomePageState extends State<HomePage> {
                       elementId: _editingId!,
                       onSubmit: _submitEditing,
                       onCancel: _cancelEditing,
+                    ),
+                  // 展台盖在所有东西之上、忙碌遮罩之下：抓拍时要能看到转圈。
+                  if (_stageOpen)
+                    Positioned.fill(
+                      child: StageView(
+                        controller: _stage,
+                        onClose: _closeStage,
+                        onCapture: _captureStage,
+                      ),
                     ),
                   if (_busy)
                     Positioned.fill(
@@ -1330,6 +1391,7 @@ class _MainMenuSheet extends StatelessWidget {
               item(Icons.image_outlined, '导出 PNG…', actions.exportPng, shortcut: 'Ctrl+E'),
               item(Icons.timeline, '导出 SVG…', actions.exportSvg),
               item(Icons.add_photo_alternate_outlined, '插入图片…', actions.importImage),
+              item(Icons.videocam_outlined, '视频展台…', actions.openStage, shortcut: 'Ctrl+Shift+V'),
             ]),
             group('编辑', <Widget>[
               item(Icons.undo, '撤销', controller.canUndo ? actions.undo : null, shortcut: 'Ctrl+Z'),
