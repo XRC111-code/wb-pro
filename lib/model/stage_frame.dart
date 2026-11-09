@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'dart:ui' show Offset, Size;
+import 'dart:ui' show Offset, Rect, Size;
 
 /// 展台抓拍的结果：已经按「所见即所得」转正的 PNG，以及它的像素尺寸。
 class StageShot {
@@ -15,6 +15,54 @@ class StageShot {
 Size rotatedStageSize(Size size, int quarterTurns) {
   final turns = quarterTurns % 4;
   return turns.isOdd ? Size(size.height, size.width) : size;
+}
+
+/// 画面显示时的宽高比。
+///
+/// Android 竖屏下摄像头给的是横向帧，`CameraPreview` 自己会把比例倒过来；
+/// 底图必须跟它用同一套算法，否则画面被拉伸、圈和字对不上。旋转按奇偶
+/// 再倒一次。
+double stagePreviewAspect({
+  required double cameraAspect,
+  required bool portrait,
+  required int quarterTurns,
+}) {
+  final base = portrait ? 1 / cameraAspect : cameraAspect;
+  final aspect = quarterTurns.isOdd ? 1 / base : base;
+  return aspect.isFinite && aspect > 0 ? aspect : 4 / 3;
+}
+
+/// 画面在画布世界坐标里占的矩形：按比例完整放进 [area]，居中。
+///
+/// 用「完整放进」而不是「铺满裁边」：边看边圈时最怕的是看不全 —— 书本的
+/// 边角被裁掉，老师就得反复挪摄像头。
+Rect stageBackdropRect({required Rect area, required double aspectRatio}) {
+  if (area.isEmpty || !aspectRatio.isFinite || aspectRatio <= 0) return area;
+  var width = area.width;
+  var height = width / aspectRatio;
+  if (height > area.height) {
+    height = area.height;
+    width = height * aspectRatio;
+  }
+  return Rect.fromCenter(center: area.center, width: width, height: height);
+}
+
+/// 下一张画面该落在哪块区域。
+///
+/// 空白文档就用当前视口；已经有内容就排到内容右边一屏的位置 —— 把画面直接
+/// 盖在旧笔记上，旧笔迹会浮在课本上，看不清也没法讲。排在旁边，批注完就是
+/// 文档流里新的一页。
+Rect stageTargetArea({required Rect visible, required Rect? content}) {
+  if (content == null || content.isEmpty || visible.isEmpty) return visible;
+  // 一屏的 86%：留出一点边距，画面不至于顶到屏幕边。
+  final width = visible.width * 0.86;
+  final height = visible.height * 0.86;
+  final gap = visible.width * 0.06;
+  return Rect.fromCenter(
+    center: Offset(content.right + gap + width / 2, content.center.dy),
+    width: width,
+    height: height,
+  );
 }
 
 /// 把摄像头抓到的原始帧转成「屏幕上看到的那个方向」。

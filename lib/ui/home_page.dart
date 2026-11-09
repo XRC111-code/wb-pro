@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
@@ -23,11 +24,13 @@ import 'canvas_view.dart';
 import 'inspector_panel.dart';
 import 'layer_panel.dart';
 import 'shortcut_sheet.dart';
+import 'stage_backdrop.dart';
 import 'stage_view.dart';
 import 'status_bar.dart';
 import 'text_overlay.dart';
 import 'theme.dart';
 import 'tool_rail.dart';
+import 'widgets.dart';
 
 /// 主界面。
 ///
@@ -38,12 +41,19 @@ class HomePage extends StatefulWidget {
     super.key,
     required this.onToggleTheme,
     this.initialCanvasColor = kCanvasPaper,
+    this.stageController,
   });
 
   final VoidCallback onToggleTheme;
 
   /// 首次打开时空白文档的底色，由 [WbApp] 按当前主题给出。
   final Color initialCanvasColor;
+
+  /// 测试用：注入一个带假摄像头的展台控制器。
+  ///
+  /// 真机上摄像头永远由主页自己创建和销毁；测试环境里没有摄像头插件，
+  /// 不注入就没法把「边看边圈」这条链路跑通。
+  final StageController? stageController;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -63,13 +73,29 @@ class _HomePageState extends State<HomePage> {
   bool _busy = false;
   late final StageController _stage;
 
+  /// 批注模式：展台画面垫在画布最底下，直接在上面圈。
+  ///
+  /// 和全屏取景分开两个状态，是因为它们的「画面属于谁」不一样：全屏时画面
+  /// 是主角，画布不存在；批注时画面只是画布上的一张底图，笔迹才是主角。
+  bool _stageAnnotating = false;
+  /// 画面在画布世界坐标里占的矩形。批注和抓拍都用它，圈才不会漂。
+  Rect? _stageFrame;
+  /// 进入批注模式时已有多少元素：这之后新增的才算「这一批批注」。
+  int _annotationBase = 0;
+  /// 抓拍 / 退出正在进行。都是「读一帧、写一次文档」的异步动作，连点两下
+  /// 会插两张图、或者在同一帧上退两次。
+  bool _stageBusy = false;
+  /// 展台控制器是不是自己创建的。外部注入（测试）时不能替人家 dispose。
+  late final bool _ownsStage;
+
   WbDocument? _recovery;
 
   @override
   void initState() {
     super.initState();
     _controller = EditorController();
-    _stage = StageController();
+    _ownsStage = widget.stageController == null;
+    _stage = widget.stageController ?? StageController();
     // 先定底色再挂监听：这一步会顺带把默认笔色翻到能看清的一面，但它不是
     // 用户的编辑，不该触发自动保存。
     _controller.setCanvasColor(widget.initialCanvasColor, markDirty: false);
@@ -83,14 +109,20 @@ class _HomePageState extends State<HomePage> {
     _autosaveTimer?.cancel();
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
-    _stage.dispose();
+    if (_ownsStage) _stage.dispose();
     super.dispose();
   }
 
   // ── 视频展台 ───────────────────────────────────────────────────────────────
 
-  void _openStage() {
+  Future<void> _openStage() async {
     if (_stageOpen) return;
+    // 批注模式里再点「展台」，意思就是「回到全屏取景」：先把这一页收好，
+    // 再重新开摄像头。比按钮点了没反应强。
+    if (_stageAnnotating) {
+      await _exitAnnotation();
+      if (!mounted) return;
+    }
     setState(() => _stageOpen = true);
   }
 
@@ -98,6 +130,118 @@ class _HomePageState extends State<HomePage> {
     if (!_stageOpen) return;
     setState(() => _stageOpen = false);
     await _stage.stop();
+  }
+
+  /// 从全屏取景切到「边看边圈」。
+  ///
+  /// 摄像头不关，画面从「铺满窗口」变成「画布上的一张底图」：位置写在世界
+  /// 坐标里，缩放到 4× 也还是严丝合缝。空白文档放在视口中央；已经写过东西
+  /// 就排到内容右边一屏——把画面盖在旧笔记上，旧笔迹会浮在课本上，看不清。
+  void _annotateStage() {
+    final source = _stage.source;
+    if (source == null || _stageAnnotating) return;
+    final viewport = _controller.viewport;
+    final portrait = defaultTargetPlatform == TargetPlatform.android &&
+        MediaQuery.orientationOf(context) == Orientation.portrait;
+    final aspect = stagePreviewAspect(
+      cameraAspect: source.aspectRatio,
+      portrait: portrait,
+      quarterTurns: _stage.quarterTurns,
+    );
+    final frame = stageBackdropRect(
+      area: stageTargetArea(
+        visible: viewport.visibleWorld,
+        content: _controller.contentBounds,
+      ),
+      aspectRatio: aspect,
+    );
+
+    setState(() {
+      _stageOpen = false;
+      _stageAnnotating = true;
+      _stageFrame = frame;
+      _annotationBase = _controller.elements.length;
+    });
+    _controller.clearSelection();
+    // 进来就是为了画，不用再切一次工具，落笔即是笔迹。
+    _controller.setTool(ToolKind.pen);
+    // 深色画布上的默认笔是白的，白笔圈在白课本上等于没画。按纸面重新瞄
+    // 一下颜色：本来就看得见的笔保持不动，只在看不见时换成黑。
+    _controller.setStyle(
+      _controller.style.copyWith(
+        stroke: readableInk(_controller.style.stroke, kCanvasPaper),
+      ),
+    );
+    viewport.centerOn(frame.center);
+  }
+
+  /// 退出批注模式。
+  ///
+  /// [keepFrame] 为 true 且这一批里画过东西时，自动把当前画面抓进画布：圈
+  /// 是画在画面上的，画面一撤，圈就悬在空白处，谁也看不出当初圈的是什么。
+  Future<void> _exitAnnotation({bool keepFrame = true}) async {
+    if (!_stageAnnotating || _stageBusy) return;
+    _stageBusy = true;
+    try {
+      final frame = _stageFrame;
+      final drew = _controller.elements.length > _annotationBase;
+      if (keepFrame && drew && frame != null) {
+        final shot = await _stage.shoot();
+        // 自动补的那张不抢选中：老师退出后想继续改的是刚才画的圈，不是图。
+        if (shot != null) {
+          _insertStageShot(shot, frame, at: _annotationBase, select: false);
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _stageAnnotating = false;
+        _stageFrame = null;
+      });
+      await _stage.stop();
+      _notice('展台已关闭');
+    } finally {
+      _stageBusy = false;
+    }
+  }
+
+  /// 拍下这一页：画面固化进画布，然后退出。
+  Future<void> _shootStagePage() async {
+    final frame = _stageFrame;
+    if (!_stageAnnotating || frame == null || _stageBusy) return;
+    _stageBusy = true;
+    try {
+      final shot = await _stage.shoot();
+      if (shot == null || !mounted) return;
+      _insertStageShot(shot, frame, at: _annotationBase, select: false);
+    } finally {
+      _stageBusy = false;
+    }
+    // 图已经存好了，退出时不必再补一张。
+    await _exitAnnotation(keepFrame: false);
+    if (mounted) _notice('这一页已存进画布');
+  }
+
+  void _toggleStageFreeze() {
+    if (_stage.status == StageStatus.frozen) {
+      _stage.resume();
+    } else {
+      _stage.freeze();
+    }
+  }
+
+  /// 把一帧插到画布上给定位置。
+  ///
+  /// [at] 是插入层级：图要垫在这一批批注下面，否则会把刚画的圈盖住。
+  void _insertStageShot(StageShot shot, Rect frame, {int? at, bool select = true}) {
+    final element = ImageElement(
+      id: newId('el'),
+      frame: frame,
+      bytes: shot.bytes,
+      mimeType: 'image/png',
+      label: '展台 ${DateTime.now().toString().substring(0, 16)}',
+    );
+    _controller.addElement(element, select: select, at: at);
+    ImageRegistry.ensure(element, () {});
   }
 
   /// 抓拍进画布：插在视口中央，长边不超过 640 世界单位。
@@ -717,7 +861,20 @@ class _HomePageState extends State<HomePage> {
     bind(LogicalKeyboardKey.slash, () => showShortcutsDialog(context),
         shift: true);
 
+    // 展台批注
+    //
+    // 不另开一套快捷键作用域：批注时画布的工具键（P/V/R…）还得能用，两套
+    // 作用域叠在一起反而会互相吃掉。这里只按状态补三个键。
+    if (_stageAnnotating) {
+      bind(LogicalKeyboardKey.enter, _shootStagePage);
+      bind(LogicalKeyboardKey.keyF, _toggleStageFreeze);
+    }
+
     bind(LogicalKeyboardKey.escape, () {
+      if (_stageAnnotating) {
+        _exitAnnotation();
+        return;
+      }
       _controller.setTool(ToolKind.select);
       _controller.clearSelection();
     });
@@ -771,11 +928,22 @@ class _HomePageState extends State<HomePage> {
                       onNotice: _notice,
                       ignorePointers: _editingId != null,
                       onOutsidePointer: () => _editorKey.currentState?.submit(),
+                      // 批注展台时把实时画面垫在元素下面。画面和笔迹在同一个
+                      // 世界坐标里，缩放平移都不会让圈从字上滑开。
+                      backdrop: _stageAnnotating && _stageFrame != null
+                          ? StageBackdrop(
+                              controller: _stage,
+                              viewport: _controller.viewport,
+                              frame: _stageFrame!,
+                            )
+                          : null,
                     ),
                   ),
                   Positioned.fill(
                     child: IgnorePointer(
-                      child: _controller.elements.isEmpty
+                      // 批注展台时画面上已经有内容了，空白画布的引导语会盖住
+                      // 课本上的字。
+                      child: _controller.elements.isEmpty && !_stageAnnotating
                           ? _emptyHint(context)
                           : const SizedBox.shrink(),
                     ),
@@ -788,6 +956,24 @@ class _HomePageState extends State<HomePage> {
                   // 与三组工具里，文档名也搬到了菜单顶部（可点重命名）。
                   // 恢复提示条同样去掉：它只在有可恢复内容时出现，属于偶发
                   // 的干扰；自动保存本身照常进行，用户可从菜单「打开…」找回。
+
+                  // 批注展台时的浮条：顶部居中，避开左侧图层面板与右侧属性面板。
+                  if (_stageAnnotating)
+                    Positioned(
+                      top: WbTheme.inset,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        // 只让这条浮条跟着展台状态重建。整页监听会在
+                        // StageView.initState 的同步 notify 里撞上
+                        // 「build 期间 setState」，而冻结/继续根本不需要
+                        // 重建画布。
+                        child: AnimatedBuilder(
+                          animation: _stage,
+                          builder: (context, _) => _stageAnnotateBar(context),
+                        ),
+                      ),
+                    ),
 
                   // 图层面板：浮在左侧，和右侧的属性面板对称
                   if (!compact && _layersOpen)
@@ -902,6 +1088,7 @@ class _HomePageState extends State<HomePage> {
                         controller: _stage,
                         onClose: _closeStage,
                         onCapture: _captureStage,
+                        onAnnotate: _annotateStage,
                       ),
                     ),
                   if (_busy)
@@ -916,6 +1103,83 @@ class _HomePageState extends State<HomePage> {
             },
           ),
         ),
+      ),
+    );
+  }
+
+  /// 批注模式下的浮条：说清现在是「画面当底图」，并给出三个动作。
+  ///
+  /// 浮在顶部居中而不是塞进底栏：底栏是文档工具的地盘（笔、形状、撤销），
+  /// 展台是临时插进来的一个上下文，混在一起会让人分不清撤的是画还是画面。
+  Widget _stageAnnotateBar(BuildContext context) {
+    final frozen = _stage.status == StageStatus.frozen;
+    final ink = WbTheme.onChrome(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+      decoration: WbTheme.chromeDecoration(context, radius: 999),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: 7,
+            height: 7,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFF4D4F),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            frozen ? '展台批注 · 已冻结' : '展台批注中',
+            style: TextStyle(
+              color: ink.withValues(alpha: 0.86),
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(width: 6),
+          WbIconButton(
+            icon: frozen ? Icons.play_arrow_rounded : Icons.pause_rounded,
+            tooltip: frozen ? '继续取景（F）' : '冻结画面（F）',
+            onPressed: _toggleStageFreeze,
+            active: frozen,
+          ),
+          const SizedBox(width: 2),
+          MiuixButton(
+            onPressed: _shootStagePage,
+            minWidth: 0,
+            minHeight: 0,
+            cornerRadius: 999,
+            insideMargin: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            colors: MiuixButtonColors(
+              color: WbTheme.activeColor(context),
+              disabledColor: WbTheme.activeColor(context).withValues(alpha: 0.55),
+              contentColor: Colors.white,
+              disabledContentColor: Colors.white70,
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(Icons.camera_alt_outlined, size: 15, color: Colors.white),
+                SizedBox(width: 6),
+                Text(
+                  '拍下这一页',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 2),
+          WbIconButton(
+            icon: Icons.close_rounded,
+            tooltip: '关闭展台（Esc）',
+            onPressed: () => _exitAnnotation(),
+          ),
+        ],
       ),
     );
   }

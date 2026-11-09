@@ -304,9 +304,23 @@ class EditorController extends ChangeNotifier {
 
   // ── 元素增删改 ─────────────────────────────────────────────────────────────
 
-  void addElement(WbElement element, {bool select = true, bool record = true}) {
+  /// 添加元素。[at] 非空时插到指定层级（0 = 最底层），否则追加到最上面。
+  ///
+  /// 展台抓拍要插在「这一批批注」的下面：图必须垫在圈底下，而不是把圈盖住。
+  void addElement(
+    WbElement element, {
+    bool select = true,
+    bool record = true,
+    int? at,
+  }) {
     if (record) _record();
-    _elements = <WbElement>[..._elements, element];
+    if (at == null || at >= _elements.length) {
+      _elements = <WbElement>[..._elements, element];
+    } else {
+      final next = List<WbElement>.of(_elements);
+      next.insert(at.clamp(0, _elements.length), element);
+      _elements = next;
+    }
     if (select) _selection = <String>{element.id};
     _dirty = true;
     notifyListeners();

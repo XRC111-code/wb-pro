@@ -126,4 +126,94 @@ void main() {
       );
     });
   });
+
+  group('stagePreviewAspect', () {
+    test('横向桌面：不转就是摄像头比例，转一次取倒数', () {
+      expect(
+        stagePreviewAspect(cameraAspect: 16 / 9, portrait: false, quarterTurns: 0),
+        closeTo(16 / 9, 1e-9),
+      );
+      expect(
+        stagePreviewAspect(cameraAspect: 16 / 9, portrait: false, quarterTurns: 1),
+        closeTo(9 / 16, 1e-9),
+      );
+      expect(
+        stagePreviewAspect(cameraAspect: 16 / 9, portrait: false, quarterTurns: 2),
+        closeTo(16 / 9, 1e-9),
+      );
+    });
+
+    test('Android 竖屏：摄像头给的横向帧要先倒过来', () {
+      // 摄像头报 4:3，竖屏下 CameraPreview 自己会显示成 3:4；底图必须一致，
+      // 否则画面被拉扁，圈和字整体错位。
+      expect(
+        stagePreviewAspect(cameraAspect: 4 / 3, portrait: true, quarterTurns: 0),
+        closeTo(3 / 4, 1e-9),
+      );
+      expect(
+        stagePreviewAspect(cameraAspect: 4 / 3, portrait: true, quarterTurns: 1),
+        closeTo(4 / 3, 1e-9),
+      );
+    });
+
+    test('非法比例退回 4:3，不把 NaN 传到布局里', () {
+      expect(
+        stagePreviewAspect(cameraAspect: 0, portrait: false, quarterTurns: 0),
+        closeTo(4 / 3, 1e-9),
+      );
+      expect(
+        stagePreviewAspect(cameraAspect: double.nan, portrait: false, quarterTurns: 0),
+        closeTo(4 / 3, 1e-9),
+      );
+    });
+  });
+
+  group('stageBackdropRect', () {
+    test('宽视口里放 4:3 画面：高度顶满，左右留白', () {
+      // 先按宽算出来是 1200×900，超出 600 的高度，改成按高铺满 →
+      // 800×600，左右各留 200。留白比裁边好：裁掉的是课本的边角。
+      final rect = stageBackdropRect(
+        area: const ui.Rect.fromLTWH(0, 0, 1200, 600),
+        aspectRatio: 4 / 3,
+      );
+      expect(rect.width, closeTo(800, 1e-9));
+      expect(rect.height, closeTo(600, 1e-9));
+      expect(rect.left, closeTo(200, 1e-9));
+    });
+
+    test('画面永远完整放进区域，不裁边', () {
+      const area = ui.Rect.fromLTWH(100, 50, 800, 600);
+      for (final aspect in <double>[4 / 3, 16 / 9, 9 / 16, 1]) {
+        final rect = stageBackdropRect(area: area, aspectRatio: aspect);
+        expect(rect.width, lessThanOrEqualTo(area.width + 1e-6));
+        expect(rect.height, lessThanOrEqualTo(area.height + 1e-6));
+        expect(rect.center.dx, closeTo(area.center.dx, 1e-6));
+        expect(rect.center.dy, closeTo(area.center.dy, 1e-6));
+        expect(rect.width / rect.height, closeTo(aspect, 1e-6));
+      }
+    });
+
+    test('空区域原样返回，不让零尺寸进布局', () {
+      const empty = ui.Rect.fromLTWH(10, 10, 0, 0);
+      expect(stageBackdropRect(area: empty, aspectRatio: 4 / 3), empty);
+    });
+  });
+
+  group('stageTargetArea', () {
+    test('空文档就用当前视口', () {
+      const visible = ui.Rect.fromLTWH(-400, -300, 800, 600);
+      expect(stageTargetArea(visible: visible, content: null), visible);
+    });
+
+    test('有内容时排到右边，宽高各留出一点边距', () {
+      const visible = ui.Rect.fromLTWH(0, 0, 1000, 800);
+      const content = ui.Rect.fromLTWH(0, 0, 400, 300);
+      final area = stageTargetArea(visible: visible, content: content);
+      expect(area.width, closeTo(860, 1e-9));
+      expect(area.height, closeTo(688, 1e-9));
+      // 左边缘在内容右边再留一屏 6% 的空隙。
+      expect(area.left, closeTo(400 + 60, 1e-9));
+      expect(area.center.dy, closeTo(content.center.dy, 1e-9));
+    });
+  });
 }

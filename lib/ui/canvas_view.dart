@@ -32,6 +32,7 @@ class CanvasView extends StatefulWidget {
     required this.onNotice,
     this.ignorePointers = false,
     this.onOutsidePointer,
+    this.backdrop,
   });
 
   final EditorController controller;
@@ -44,6 +45,12 @@ class CanvasView extends StatefulWidget {
 
   /// 浮层打开时画布上的点击。用来提交当前编辑。
   final VoidCallback? onOutsidePointer;
+
+  /// 垫在元素下面的东西（视频展台的实时画面）。
+  ///
+  /// 非空时画布不再铺自己的底色和网格：底色由底图自己铺，网格叠在画面上
+  /// 会盖住课本上的字。
+  final Widget? backdrop;
 
   @override
   State<CanvasView> createState() => CanvasViewState();
@@ -773,21 +780,32 @@ class CanvasViewState extends State<CanvasView> {
               _viewport.toWorld(event.localPosition),
             ),
             child: ClipRect(
-              child: CustomPaint(
-                painter: ScenePainter(
-                  controller: _controller,
-                  preview: _preview,
-                  marquee: _marquee,
-                  // 底色来自文档，不是主题：同一份 .wbpro 换台机器、换个系统
-                  // 主题，看到的必须是同一张图。
-                  background: _controller.canvasColor,
-                  gridColor: gridOnCanvas(_controller.canvasColor),
-                  selectionColor: WbTheme.accent,
-                  onImageReady: () {
-                    if (mounted) setState(() {});
-                  },
-                ),
-                child: const SizedBox.expand(),
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  if (widget.backdrop != null) widget.backdrop!,
+                  CustomPaint(
+                    painter: ScenePainter(
+                      controller: _controller,
+                      preview: _preview,
+                      marquee: _marquee,
+                      // 底色来自文档，不是主题：同一份 .wbpro 换台机器、换个
+                      // 系统主题，看到的必须是同一张图。批注展台时交给底图
+                      // 铺，画布这一层必须透出来。
+                      background:
+                          widget.backdrop == null ? _controller.canvasColor : null,
+                      // 网格同理：叠在实时画面上会盖住课本里的字。
+                      showGrid:
+                          widget.backdrop == null && _controller.showGrid,
+                      gridColor: gridOnCanvas(_controller.canvasColor),
+                      selectionColor: WbTheme.accent,
+                      onImageReady: () {
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                ],
               ),
             ),
           ),
@@ -804,16 +822,20 @@ class CanvasViewState extends State<CanvasView> {
 class ScenePainter extends CustomPainter {
   ScenePainter({
     required this.controller,
-    required this.background,
     required this.gridColor,
     required this.selectionColor,
+    this.background,
+    this.showGrid = true,
     this.preview,
     this.marquee,
     this.onImageReady,
   }) : super(repaint: controller);
 
   final EditorController controller;
-  final Color background;
+
+  /// 空表示不铺底色（视频展台的实时画面透上来）。
+  final Color? background;
+  final bool showGrid;
   final Color gridColor;
   final Color selectionColor;
   final WbElement? preview;
@@ -823,9 +845,12 @@ class ScenePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final viewport = controller.viewport;
-    canvas.drawRect(Offset.zero & size, Paint()..color = background);
+    final bg = background;
+    if (bg != null) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = bg);
+    }
 
-    if (controller.showGrid) {
+    if (showGrid) {
       canvas.save();
       canvas.scale(viewport.zoom);
       canvas.translate(-viewport.pan.dx, -viewport.pan.dy);
@@ -927,7 +952,7 @@ class ScenePainter extends CustomPainter {
     final haloPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3.2
-      ..color = haloOnCanvas(background);
+      ..color = haloOnCanvas(background ?? const Color(0xFF0A0B0D));
     final framePaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6

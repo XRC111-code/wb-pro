@@ -229,6 +229,7 @@ void main() {
             controller: controller,
             onClose: () {},
             onCapture: (shot) async => shots.add(shot),
+            onAnnotate: () {},
           ),
         ),
       );
@@ -237,6 +238,7 @@ void main() {
 
       expect(find.text('视频展台'), findsOneWidget);
       expect(find.text('抓拍到画布'), findsOneWidget);
+      expect(find.text('边看边圈'), findsOneWidget);
       expect(find.text('假摄像头'), findsOneWidget);
 
       // 抓拍要真的解一次 PNG，图片解码是引擎线程上的活，必须在 runAsync
@@ -251,6 +253,34 @@ void main() {
       controller.dispose();
     });
 
+    testWidgets('「边看边圈」按钮和 A 键都走 onAnnotate', (tester) async {
+      final controller = StageController(sourceFactory: _FakeSource.new);
+      var annotated = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StageView(
+            controller: controller,
+            onClose: () {},
+            onCapture: (_) async {},
+            onAnnotate: () => annotated++,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.text('边看边圈'));
+      await tester.pump();
+      expect(annotated, 1);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.pump();
+      expect(annotated, 2);
+
+      controller.dispose();
+    });
+
     testWidgets('Esc 能退出展台', (tester) async {
       final controller = StageController(sourceFactory: _FakeSource.new);
       var closed = false;
@@ -261,6 +291,7 @@ void main() {
             controller: controller,
             onClose: () => closed = true,
             onCapture: (_) async {},
+            onAnnotate: () {},
           ),
         ),
       );
@@ -287,6 +318,7 @@ void main() {
             controller: controller,
             onClose: () {},
             onCapture: (_) async {},
+            onAnnotate: () {},
           ),
         ),
       );

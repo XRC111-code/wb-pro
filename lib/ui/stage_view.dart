@@ -18,11 +18,15 @@ class StageView extends StatefulWidget {
     required this.controller,
     required this.onClose,
     required this.onCapture,
+    required this.onAnnotate,
   });
 
   final StageController controller;
   final VoidCallback onClose;
   final Future<void> Function(StageShot shot) onCapture;
+
+  /// 切到「边看边圈」：退出全屏，但摄像头不关，画面变成画布底图。
+  final VoidCallback onAnnotate;
 
   @override
   State<StageView> createState() => _StageViewState();
@@ -94,6 +98,8 @@ class _StageViewState extends State<StageView> {
                     _controller.rotate,
                 const SingleActivator(LogicalKeyboardKey.keyM):
                     _controller.toggleMirror,
+                const SingleActivator(LogicalKeyboardKey.keyA):
+                    widget.onAnnotate,
                 const SingleActivator(LogicalKeyboardKey.enter): _shoot,
               },
               child: Focus(
@@ -307,6 +313,8 @@ class _StageViewState extends State<StageView> {
                   onTap: () => _controller.source?.switchCamera(),
                 ),
               const SizedBox(width: 6),
+              _AnnotateButton(onTap: widget.onAnnotate),
+              const SizedBox(width: 6),
               _CaptureButton(
                 accent: accent,
                 busy: _capturing,
@@ -318,8 +326,8 @@ class _StageViewState extends State<StageView> {
         const SizedBox(height: 10),
         Text(
           frozen
-              ? '空格 继续 · R 旋转 · Enter 抓拍 · Esc 退出'
-              : '空格 冻结 · R 旋转 · M 镜像 · Enter 抓拍 · Esc 退出',
+              ? '空格 继续 · R 旋转 · A 边看边圈 · Enter 抓拍 · Esc 退出'
+              : '空格 冻结 · R 旋转 · M 镜像 · A 边看边圈 · Enter 抓拍 · Esc 退出',
           style: const TextStyle(color: Colors.white24, fontSize: 11.5),
         ),
       ],
@@ -445,6 +453,40 @@ class _IconPill extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _AnnotateButton extends StatelessWidget {
+  const _AnnotateButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MiuixButton(
+      onPressed: onTap,
+      minWidth: 0,
+      minHeight: 0,
+      cornerRadius: 999,
+      insideMargin: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      colors: MiuixButtonColors(
+        color: Colors.white.withValues(alpha: 0.08),
+        disabledColor: Colors.white.withValues(alpha: 0.04),
+        contentColor: Colors.white70,
+        disabledContentColor: Colors.white38,
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(Icons.draw_outlined, size: 16, color: Colors.white70),
+          SizedBox(width: 7),
+          Text(
+            '边看边圈',
+            style: TextStyle(color: Colors.white70, fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+        ],
       ),
     );
   }

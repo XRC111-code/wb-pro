@@ -1,19 +1,61 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wb_pro/app.dart';
 import 'package:wb_pro/model/canvas_style.dart';
+import 'package:wb_pro/model/element.dart';
+import 'package:wb_pro/services/stage_source.dart';
+import 'package:wb_pro/state/editor_controller.dart';
+import 'package:wb_pro/state/stage_controller.dart';
 import 'package:wb_pro/ui/canvas_view.dart';
 import 'package:wb_pro/ui/layer_panel.dart';
+import 'package:wb_pro/ui/stage_backdrop.dart';
 import 'package:wb_pro/ui/stage_view.dart';
 import 'package:wb_pro/ui/widgets.dart';
 
-Future<void> _pumpApp(WidgetTester tester) async {
+Future<void> _pumpApp(WidgetTester tester, {StageController? stage}) async {
   tester.view.physicalSize = const Size(1440, 900);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(const WbApp());
+  await tester.pumpWidget(
+    stage == null ? const WbApp() : WbApp(stageController: stage),
+  );
   await tester.pumpAndSettle();
+}
+
+/// 1×1 的透明 PNG。够小，但所有解码路径都认它。
+final Uint8List _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
+
+/// 假摄像头：预览是一块纯色，抓拍永远返回同一张 1×1 PNG。
+class _FakeStage implements StageSource {
+  @override
+  String get label => '假摄像头';
+
+  @override
+  double get aspectRatio => 4 / 3;
+
+  @override
+  bool get canSwitch => false;
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> switchCamera() async {}
+
+  @override
+  Future<Uint8List> capture() async => _png;
+
+  @override
+  Widget buildPreview(BuildContext context) =>
+      const ColoredBox(color: Color(0xFF223344));
 }
 
 /// 工具按钮的提示走 miuix 的 Overlay，不再是 Material 的 Tooltip，
@@ -33,13 +75,18 @@ WbToolCard _tool(WidgetTester tester, String prefix) {
 }
 
 /// 画布底色不在 Widget 树的可读属性上，只能从画笔里取。
-Color _canvasBackground(WidgetTester tester) {
+Color? _canvasBackgroundOrNull(WidgetTester tester) {
   return tester
       .widgetList<CustomPaint>(find.byType(CustomPaint))
       .map((widget) => widget.painter)
       .whereType<ScenePainter>()
       .first
       .background;
+}
+
+Color _canvasBackground(WidgetTester tester) {
+  // 没有展台底图时画布一定自己铺底色，null 说明状态错了，让断言炸出来。
+  return _canvasBackgroundOrNull(tester)!;
 }
 
 void main() {
@@ -286,6 +333,88 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(StageView), findsNothing);
+  });
+
+  testWidgets('边看边圈：画面变成画布底图，拍下后图片垫在笔迹下面', (tester) async {
+    final stage = StageController(sourceFactory: _FakeStage.new);
+    addTearDown(stage.dispose);
+    await _pumpApp(tester, stage: stage);
+
+    await tester.tap(_toolButton('展台'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(StageView), findsOneWidget);
+
+    // 切到「边看边圈」：全屏退出，画面变成画布底图。
+    await tester.tap(find.text('边看边圈'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(StageView), findsNothing);
+    expect(find.byType(StageBackdrop), findsOneWidget);
+    // 画布这一层不再铺底色和网格，否则底图被盖住。
+    expect(_canvasBackgroundOrNull(tester), isNull);
+
+    final controller = tester.widget<CanvasView>(find.byType(CanvasView)).controller;
+    // 进来就把工具切成笔，落笔即画。
+    expect(controller.tool, ToolKind.pen);
+
+    // 在画面上画一笔。
+    final center = tester.getCenter(find.byType(CanvasView));
+    final gesture = await tester.startGesture(center);
+    await gesture.moveBy(const Offset(40, 24));
+    await gesture.moveBy(const Offset(30, -12));
+    await gesture.up();
+    await tester.pump();
+    expect(controller.elements.length, 1);
+    expect(controller.elements.single, isA<StrokeElement>());
+
+    // 拍下这一页：图要垫在笔迹下面，不能把圈盖住。
+    await tester.runAsync(() async {
+      await tester.tap(find.text('拍下这一页'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(StageBackdrop), findsNothing);
+    expect(controller.elements.length, 2);
+    expect(controller.elements.first, isA<ImageElement>());
+    expect(controller.elements.last, isA<StrokeElement>());
+    // 退出后画布恢复自己的底色。
+    expect(_canvasBackgroundOrNull(tester), isNotNull);
+  });
+
+  testWidgets('边看边圈：直接退出也会把画面留在画布上', (tester) async {
+    final stage = StageController(sourceFactory: _FakeStage.new);
+    addTearDown(stage.dispose);
+    await _pumpApp(tester, stage: stage);
+
+    await tester.tap(_toolButton('展台'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('边看边圈'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final controller = tester.widget<CanvasView>(find.byType(CanvasView)).controller;
+    final center = tester.getCenter(find.byType(CanvasView));
+    final gesture = await tester.startGesture(center);
+    await gesture.moveBy(const Offset(50, 0));
+    await gesture.up();
+    await tester.pump();
+
+    // 点浮条上的关闭。圈是画在画面上的，画面一撤圈就悬空 —— 所以要补一张。
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(StageBackdrop), findsNothing);
+    expect(controller.elements.length, 2);
+    expect(controller.elements.first, isA<ImageElement>());
   });
 
   testWidgets('窄屏切换到底部工具条', (tester) async {
