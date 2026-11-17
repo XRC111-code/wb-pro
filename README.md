@@ -1,4 +1,4 @@
-# wb-pro
+# whiteboard
 
 跨平台无限画布白板。手绘、形状、箭头、文本、便签和图片落在同一块没有边界的画布上，文档保存为自包含的 `.wbpro`，也可以导出 PNG 或可直接在 Figma / Illustrator 里继续编辑的 SVG。
 
