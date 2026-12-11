@@ -844,6 +844,7 @@ class CanvasViewState extends State<CanvasView> with SingleTickerProviderStateMi
                       // 网格同理：叠在实时画面上会盖住课本里的字。
                       showGrid:
                           widget.backdrop == null && _controller.showGrid,
+                      liveBackdrop: widget.backdrop != null,
                       gridColor: gridOnCanvas(_controller.canvasColor),
                       selectionColor: WbTheme.accent,
                       // 图片解码完成 → 只重绘，不重建。
@@ -876,6 +877,7 @@ class ScenePainter extends CustomPainter {
     required this.selectionColor,
     this.background,
     this.showGrid = true,
+    this.liveBackdrop = false,
     this.onImageReady,
   }) : super(
           // 三路重绘源：文档变了、画笔预览/框选变了、激光尾迹在动。
@@ -899,6 +901,9 @@ class ScenePainter extends CustomPainter {
   /// 空表示不铺底色（视频展台的实时画面透上来）。
   final Color? background;
   final bool showGrid;
+
+  /// 底下垫着无法预判明暗的实时画面（展台批注）。
+  final bool liveBackdrop;
   final Color gridColor;
   final Color selectionColor;
   final VoidCallback? onImageReady;
@@ -911,7 +916,11 @@ class ScenePainter extends CustomPainter {
       canvas.drawRect(Offset.zero & size, Paint()..color = bg);
     }
     // 荧光笔在深色底上要换成滤色，否则正片叠底会把颜色压成一块黑。
-    final darkCanvas = (bg ?? const Color(0xFF0A0B0D)).computeLuminance() < 0.35;
+    // 批注展台时底下是摄像头画面（可能是白纸也可能是黑板），无从判断，
+    // 交给普通半透明兜底。
+    final bool? darkCanvas = liveBackdrop
+        ? null
+        : (bg ?? const Color(0xFF0A0B0D)).computeLuminance() < 0.35;
 
     if (showGrid) {
       canvas.save();

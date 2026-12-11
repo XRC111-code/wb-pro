@@ -75,8 +75,10 @@ void _paintOutline(
 /// 画一个元素（已含旋转与透明度）。
 ///
 /// [darkCanvas] 只在荧光笔上有意义：正片叠底在深色底上会把颜色压成黑块，
-/// 那时必须换成滤色。
-void paintElement(Canvas canvas, WbElement element, {bool darkCanvas = false}) {
+/// 那时必须换成滤色。传 null 表示「底下是什么不知道」（视频展台的实时画面
+/// 可能是一张白纸，也可能是黑板），此时退回普通半透明 —— 它在两种底上都
+/// 看得见，只是不像正片叠底那样能和纸面融在一起。
+void paintElement(Canvas canvas, WbElement element, {bool? darkCanvas}) {
   if (element.opacity <= 0) return;
   final frame = element.frame;
   canvas.save();
@@ -102,11 +104,11 @@ void paintElement(Canvas canvas, WbElement element, {bool darkCanvas = false}) {
   canvas.restore();
 }
 
-void _paintStroke(Canvas canvas, StrokeElement stroke, bool darkCanvas) {
+void _paintStroke(Canvas canvas, StrokeElement stroke, bool? darkCanvas) {
   if (stroke.points.isEmpty) return;
 
   if (stroke.highlighter) {
-    // 荧光笔：半透明 + 正片叠底（深色底换滤色）。
+    // 荧光笔：半透明 + 正片叠底（深色底换滤色，底细不明时用普通叠加）。
     //
     // 不透明度定在 0.42 是试出来的：再高会盖住课本上的字，再低在白底上
     // 几乎看不见。叠涂两次会自然变深，和真的马克笔一样。
@@ -116,7 +118,9 @@ void _paintStroke(Canvas canvas, StrokeElement stroke, bool darkCanvas) {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..color = withOpacityValue(stroke.color, stroke.opacity * 0.42)
-      ..blendMode = darkCanvas ? BlendMode.screen : BlendMode.multiply
+      ..blendMode = darkCanvas == null
+          ? BlendMode.srcOver
+          : (darkCanvas ? BlendMode.screen : BlendMode.multiply)
       ..isAntiAlias = true;
     if (stroke.points.length == 1) {
       canvas.drawCircle(
@@ -469,7 +473,7 @@ void paintScene(
   Canvas canvas,
   List<WbElement> elements,
   Rect visibleWorld, {
-  bool darkCanvas = false,
+  bool? darkCanvas,
 }) {
   final cull = visibleWorld.inflate(80);
   for (final element in elements) {
