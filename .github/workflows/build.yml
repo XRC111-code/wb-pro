@@ -78,6 +78,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # GitHub 最近把 unzip 从 windows-latest 的 PATH 里移掉了，而
+      # subosito/flutter-action 的解压脚本依赖它（line 54: unzip: command
+      # not found，退出码 127）。Git for Windows 自带一份，先挂回 PATH。
+      - name: Ensure unzip
+        shell: pwsh
+        run: |
+          if (Get-Command unzip -ErrorAction SilentlyContinue) { exit 0 }
+          foreach ($dir in @("C:\Program Files\Git\usr\bin", "C:\Program Files\Git\bin")) {
+            if (Test-Path (Join-Path $dir "unzip.exe")) {
+              Add-Content -Path $env:GITHUB_PATH -Value $dir
+              exit 0
+            }
+          }
+          choco install unzip -y --no-progress
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\ProgramData\chocolatey\bin"
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
