@@ -216,7 +216,7 @@ lib/
   services/    stage_source.dart  摄像头取景（平台差异收在这一个文件里）
   ui/          canvas_view.dart  手势与选择框
                home_page.dart   布局与动作编排
-               inspector_panel.dart / layer_panel.dart / tool_rail.dart / top_bar.dart
+               inspector_panel.dart / layer_panel.dart / tool_rail.dart
                stage_view.dart  全屏展台
                stage_backdrop.dart  边看边圈时垫在画布底下的实时画面
                status_bar.dart
