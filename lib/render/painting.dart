@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -9,6 +10,7 @@ import '../model/ink.dart';
 import '../model/text_metrics.dart';
 import '../util/color_utils.dart';
 import '../model/rough.dart';
+import 'paint_cache.dart';
 
 /// 把路径切成虚线。
 ///
@@ -71,7 +73,10 @@ void _paintOutline(
 }
 
 /// 画一个元素（已含旋转与透明度）。
-void paintElement(Canvas canvas, WbElement element) {
+///
+/// [darkCanvas] 只在荧光笔上有意义：正片叠底在深色底上会把颜色压成黑块，
+/// 那时必须换成滤色。
+void paintElement(Canvas canvas, WbElement element, {bool darkCanvas = false}) {
   if (element.opacity <= 0) return;
   final frame = element.frame;
   canvas.save();
@@ -82,7 +87,7 @@ void paintElement(Canvas canvas, WbElement element) {
 
   switch (element) {
     case StrokeElement stroke:
-      _paintStroke(canvas, stroke);
+      _paintStroke(canvas, stroke, darkCanvas);
     case ShapeElement shape:
       _paintShape(canvas, shape);
     case ArrowElement arrow:
@@ -97,14 +102,40 @@ void paintElement(Canvas canvas, WbElement element) {
   canvas.restore();
 }
 
-void _paintStroke(Canvas canvas, StrokeElement stroke) {
+void _paintStroke(Canvas canvas, StrokeElement stroke, bool darkCanvas) {
   if (stroke.points.isEmpty) return;
+
+  if (stroke.highlighter) {
+    // 荧光笔：半透明 + 正片叠底（深色底换滤色）。
+    //
+    // 不透明度定在 0.42 是试出来的：再高会盖住课本上的字，再低在白底上
+    // 几乎看不见。叠涂两次会自然变深，和真的马克笔一样。
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke.strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = withOpacityValue(stroke.color, stroke.opacity * 0.42)
+      ..blendMode = darkCanvas ? BlendMode.screen : BlendMode.multiply
+      ..isAntiAlias = true;
+    if (stroke.points.length == 1) {
+      canvas.drawCircle(
+        stroke.points.first,
+        stroke.strokeWidth / 2,
+        paint..style = PaintingStyle.fill,
+      );
+      return;
+    }
+    canvas.drawPath(StrokePathCache.strokePath(stroke), paint);
+    return;
+  }
+
   if (stroke.hasPressure) {
     // 有压感时画的是填充轮廓，不是描边：粗细沿笔画变化，一条 stroke 做
     // 不到。两端各补一个圆盖，否则轮廓的起止是平的，看着像被切了一刀。
     final paint = _fillPaint(stroke.color, stroke.opacity);
     canvas.drawPath(
-      inkOutlinePath(stroke.points, stroke.pressures, stroke.strokeWidth),
+      StrokePathCache.outlinePath(stroke, inkOutlinePath),
       paint,
     );
     final last = stroke.points.length - 1;
@@ -130,7 +161,7 @@ void _paintStroke(Canvas canvas, StrokeElement stroke) {
     );
     return;
   }
-  canvas.drawPath(stroke.buildPath(), paint);
+  canvas.drawPath(StrokePathCache.strokePath(stroke), paint);
 }
 
 void _paintShape(Canvas canvas, ShapeElement shape) {
@@ -232,14 +263,15 @@ void _paintText(Canvas canvas, TextElement text) {
     italic: text.italic,
     lineHeight: text.lineHeight,
   );
-  final painter = layoutTextBlock(
-    text.text,
-    style,
+  // 排版结果按内容 + 样式缓存。缓存里的 TextPainter 由缓存负责释放，
+  // 这里不能 dispose —— 下一帧还要接着用。
+  final painter = TextPaintCache.painter(
+    text: text.text,
+    style: style,
     maxWidth: text.frame.width,
     align: text.align,
   );
   painter.paint(canvas, Offset.zero);
-  painter.dispose();
 }
 
 void _paintNote(Canvas canvas, NoteElement note) {
@@ -263,17 +295,12 @@ void _paintNote(Canvas canvas, NoteElement note) {
     color: note.textColor,
     lineHeight: 1.4,
   );
-  final painter = layoutTextBlock(
-    note.text.isEmpty ? '双击输入…' : note.text,
-    style,
+  final painter = TextPaintCache.painter(
+    text: note.text.isEmpty ? '双击输入…' : note.text,
+    style: style,
     maxWidth: math.max(20, rect.width - 28),
   );
-  if (note.text.isEmpty) {
-    painter.paint(canvas, const Offset(14, 14));
-  } else {
-    painter.paint(canvas, const Offset(14, 14));
-  }
-  painter.dispose();
+  painter.paint(canvas, const Offset(14, 14));
   canvas.restore();
 }
 
@@ -363,9 +390,13 @@ void _paintImage(Canvas canvas, ImageElement element) {
   );
 }
 
+/// 网格点缓冲。视口平移时每帧要生成上千个点，复用同一块 Float32List
+/// 可以省掉每帧一次的 `List<Offset>` 分配与装箱。
+Float32List _gridScratch = Float32List(8192);
+
 /// 画网格背景。
 ///
-/// [zoom] 太小时不画：点间距小于 4px 时网格会变成一片噪点，比没有更糟。
+/// [zoom] 太小时不画：点间距小于 6px 时网格会变成一片噪点，比没有更糟。
 void paintGrid(
   Canvas canvas,
   Rect world,
@@ -382,17 +413,38 @@ void paintGrid(
     ..strokeCap = StrokeCap.round;
 
   if (dots) {
-    final points = <Offset>[];
     final startX = (world.left / spacing).floor() * spacing;
     final startY = (world.top / spacing).floor() * spacing;
-    for (var x = startX; x <= world.right; x += spacing) {
-      for (var y = startY; y <= world.bottom; y += spacing) {
-        points.add(Offset(x, y));
+    final columns = ((world.right - startX) / spacing).floor() + 1;
+    final rows = ((world.bottom - startY) / spacing).floor() + 1;
+    if (columns <= 0 || rows <= 0) return;
+    final count = columns * rows;
+    // 点数预算是硬上限：再多的点连成一片，画出来只是一层灰雾，白白吃掉
+    // 几毫秒的帧时间。
+    if (count > 60000) return;
+    final needed = count * 2;
+    if (_gridScratch.length < needed) {
+      var size = _gridScratch.length;
+      while (size < needed) {
+        size *= 2;
+      }
+      _gridScratch = Float32List(size);
+    }
+    final buffer = _gridScratch;
+    var i = 0;
+    for (var c = 0; c < columns; c++) {
+      final x = startX + c * spacing;
+      for (var r = 0; r < rows; r++) {
+        buffer[i++] = x;
+        buffer[i++] = startY + r * spacing;
       }
     }
-    // 点上万个时 drawPoints 比逐个 drawCircle 快一个数量级。
-    if (points.length > 200000) return;
-    canvas.drawPoints(ui.PointMode.points, points, paint);
+    // sublistView 是零拷贝视图，drawRawPoints 不需要再复制一次。
+    canvas.drawRawPoints(
+      ui.PointMode.points,
+      Float32List.sublistView(buffer, 0, i),
+      paint,
+    );
   } else {
     for (var x = (world.left / spacing).floor() * spacing; x <= world.right; x += spacing) {
       canvas.drawLine(
@@ -413,11 +465,22 @@ void paintGrid(
 
 /// 画整个场景。视口外的元素直接跳过——无限画布上大部分元素都在屏幕外，
 /// 不裁剪的话几千个元素每帧都要走一遍路径构建。
-void paintScene(Canvas canvas, List<WbElement> elements, Rect visibleWorld) {
+void paintScene(
+  Canvas canvas,
+  List<WbElement> elements,
+  Rect visibleWorld, {
+  bool darkCanvas = false,
+}) {
   final cull = visibleWorld.inflate(80);
   for (final element in elements) {
     if (!element.visible) continue;
-    if (!element.worldBounds.overlaps(cull)) continue;
-    paintElement(canvas, element);
+    // 未旋转的元素直接用 frame 判断。worldBounds 要算四个角的正余弦，
+    // 几千个元素每帧算一遍纯属浪费 —— 而绝大多数元素都没旋转。
+    if (element.rotation == 0) {
+      if (!element.frame.overlaps(cull)) continue;
+    } else if (!element.worldBounds.overlaps(cull)) {
+      continue;
+    }
+    paintElement(canvas, element, darkCanvas: darkCanvas);
   }
 }

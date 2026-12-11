@@ -176,6 +176,7 @@ class StrokeElement extends WbElement {
     required this.color,
     required this.strokeWidth,
     this.pressures = const <double>[],
+    this.highlighter = false,
     super.rotation,
     super.opacity,
     super.visible,
@@ -186,6 +187,14 @@ class StrokeElement extends WbElement {
   final List<Offset> points;
   final Color color;
   final double strokeWidth;
+
+  /// 是不是荧光笔。
+  ///
+  /// 荧光笔和普通笔迹共用同一个元素类型，只是渲染方式不同：半透明、正片
+  /// 叠底，压在文字上时字还看得见。存成标记而不是新元素类型，是因为它除了
+  /// 画法之外的一切（移动、缩放、擦除、导出、图层）都和笔迹完全一样，多一个
+  /// 类型只会让所有 switch 多一份重复分支。
+  final bool highlighter;
 
   /// 每个采样点的压力（0..1），与 [points] 按下标对应。
   ///
@@ -251,6 +260,7 @@ class StrokeElement extends WbElement {
     Color? color,
     double? strokeWidth,
     List<double>? pressures,
+    bool? highlighter,
   }) =>
       StrokeElement(
         id: id ?? this.id,
@@ -259,6 +269,7 @@ class StrokeElement extends WbElement {
         color: color ?? this.color,
         strokeWidth: strokeWidth ?? this.strokeWidth,
         pressures: pressures ?? this.pressures,
+        highlighter: highlighter ?? this.highlighter,
         rotation: rotation ?? this.rotation,
         opacity: opacity ?? this.opacity,
         visible: visible ?? this.visible,
@@ -285,6 +296,7 @@ class StrokeElement extends WbElement {
       ],
       'color': argbOf(color),
       'width': strokeWidth,
+      if (highlighter) 'marker': true,
       // 压力值直接存 0..3 位小数就够了；存满精度会让一条长笔迹的 JSON
       // 膨胀一倍，而肉眼根本分不出千分之一粗细的差别。
       if (pressures.isNotEmpty)
@@ -323,6 +335,7 @@ class StrokeElement extends WbElement {
       // 长度对不上说明文件被改过，宁可退回等宽也不要用错位的压力画出一条
       // 粗细乱跳的线。
       pressures: pressures.length == points.length ? pressures : const <double>[],
+      highlighter: _bool(json['marker']),
       rotation: rotation,
       opacity: opacity,
       visible: _bool(json['visible'], true),

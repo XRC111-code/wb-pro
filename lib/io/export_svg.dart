@@ -107,7 +107,10 @@ String _strokeToSvg(StrokeElement e) {
   final left = e.frame.left;
   final top = e.frame.top;
   final color = _hex(e.color);
-  final alpha = _n(e.color.a * e.opacity);
+  // 荧光笔在画布上是覆盖 42% 不透明度 + 正片叠底。SVG 不写混合模式：
+  // Figma / Illustrator 对 mix-blend-mode 的支持参差不齐，半透明是各端
+  // 都能正确显示的那个共同子集。
+  final alpha = _n(e.color.a * e.opacity * (e.highlighter ? 0.42 : 1));
 
   if (e.points.length == 1) {
     final p = e.points.first;

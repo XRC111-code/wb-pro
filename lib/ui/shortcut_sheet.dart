@@ -22,10 +22,13 @@ const List<_Group> _shortcuts = <_Group>[
     _Shortcut('V', '选择'),
     _Shortcut('H', '抓手（也可按住空格）'),
     _Shortcut('P', '画笔'),
-    _Shortcut('E', '橡皮'),
+    _Shortcut('M', '荧光笔'),
+    _Shortcut('E', '橡皮（擦笔迹时只断开被擦的那一段）'),
+    _Shortcut('K', '激光笔'),
     _Shortcut('R / O / D', '矩形 / 椭圆 / 菱形'),
     _Shortcut('A / L', '箭头 / 直线'),
     _Shortcut('T / N', '文本 / 便签'),
+    _Shortcut('选中笔迹', '属性面板里有「笔迹整理」，可转成直线/箭头/矩形/椭圆'),
   ]),
   _Group('编辑', <_Shortcut>[
     _Shortcut('Ctrl+Z', '撤销'),
@@ -173,7 +176,7 @@ Future<void> showAboutWbPro(BuildContext context) {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              '跨平台无限画布白板 · 1.1.0',
+              '跨平台无限画布白板 · 1.6.0',
               style: TextStyle(fontSize: 13, color: WbTheme.subtleText(context)),
             ),
             const SizedBox(height: 14),

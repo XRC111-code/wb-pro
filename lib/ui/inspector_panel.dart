@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../model/element.dart';
+import '../model/ink_ops.dart';
 import '../state/editor_controller.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -248,6 +249,7 @@ class InspectorPanel extends StatelessWidget {
               ),
             ),
             if (single is TextElement) _textStyleSection(context, single),
+            if (single is StrokeElement) _inkSection(context, single),
             if (hasSelection)
               _section(
                 context,
@@ -364,8 +366,53 @@ class InspectorPanel extends StatelessWidget {
     return WbSection(title: title, child: child);
   }
 
-  Widget _textStyleSection(BuildContext context, TextElement element) {
+  /// 笔迹整理：把手写的一笔变成规整图形。
+  ///
+  /// 做成显式按钮而不是「抬笔自动识别」：手写的圈、箭头、下划线本来就
+  /// 歪，自动识别十次里错一次就够让人不敢写字了。交给用户点一下，既不会
+  /// 误伤，也能明确地撤销。
+  Widget _inkSection(BuildContext context, StrokeElement stroke) {
     return WbSection(
+      title: '笔迹整理',
+      child: Row(
+        children: <Widget>[
+          _toggle(
+            context,
+            icon: Icons.remove,
+            active: false,
+            tooltip: '整理成直线',
+            onTap: () => controller.convertInk(stroke.id, InkShape.line),
+          ),
+          const SizedBox(width: 4),
+          _toggle(
+            context,
+            icon: Icons.arrow_right_alt,
+            active: false,
+            tooltip: '整理成箭头',
+            onTap: () => controller.convertInk(stroke.id, InkShape.arrow),
+          ),
+          const SizedBox(width: 4),
+          _toggle(
+            context,
+            icon: Icons.crop_square,
+            active: false,
+            tooltip: '整理成矩形',
+            onTap: () => controller.convertInk(stroke.id, InkShape.rectangle),
+          ),
+          const SizedBox(width: 4),
+          _toggle(
+            context,
+            icon: Icons.circle_outlined,
+            active: false,
+            tooltip: '整理成椭圆',
+            onTap: () => controller.convertInk(stroke.id, InkShape.ellipse),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _textStyleSection(BuildContext context, TextElement element) {    return WbSection(
       title: '文本',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

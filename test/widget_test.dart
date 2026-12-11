@@ -96,10 +96,10 @@ void main() {
     // 顶栏删掉后，文档名搬到「菜单」弹层的顶部，初始界面不再常驻显示。
     expect(find.text('未命名白板'), findsNothing);
     expect(find.text('空白画布'), findsOneWidget);
-    // 底栏共 19 张卡片：中组 14（11 个工具 + 图片 + 展台 + 样式）+ 左组 2
+    // 底栏共 21 张卡片：中组 16（13 个工具 + 图片 + 展台 + 样式）+ 左组 2
     // （菜单/保存）+ 右组 3（撤销/清屏/更多）。数量固定：不可用的卡片只变灰
     // （enabled: false），不摘除 —— 工具条不该随状态改变形状。
-    expect(find.byType(WbToolCard), findsNWidgets(19));
+    expect(find.byType(WbToolCard), findsNWidgets(21));
     expect(find.text('0 个元素'), findsOneWidget);
 
     await tester.tap(_toolButton('菜单'));
@@ -286,6 +286,65 @@ void main() {
     expect(controller.activeGuides, isEmpty);
   });
 
+  testWidgets('荧光笔画出来的是荧光笔迹，不是普通线', (tester) async {
+    await _pumpApp(tester);
+
+    await tester.tap(_toolButton('荧光'));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(400, 300), const Offset(200, 40));
+    await tester.pumpAndSettle();
+
+    final controller = tester.widget<CanvasView>(find.byType(CanvasView)).controller;
+    final stroke = controller.elements.single as StrokeElement;
+    expect(stroke.highlighter, isTrue);
+    // 画笔默认 3 宽，荧光笔至少 14。
+    expect(stroke.strokeWidth, greaterThanOrEqualTo(14));
+    expect(stroke.hasPressure, isFalse);
+  });
+
+  testWidgets('激光笔只在屏幕上留尾迹，不进文档', (tester) async {
+    await _pumpApp(tester);
+
+    await tester.tap(_toolButton('激光'));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(400, 300), const Offset(200, 80));
+    // 尾迹淡出会让帧持续调度，用定次 pump 而不是 pumpAndSettle。
+    await tester.pump(const Duration(milliseconds: 1200));
+
+    final controller = tester.widget<CanvasView>(find.byType(CanvasView)).controller;
+    expect(controller.elements, isEmpty);
+    expect(controller.canUndo, isFalse);
+    expect(find.text('0 个元素'), findsOneWidget);
+  });
+
+  testWidgets('选中笔迹后能一键整理成矩形', (tester) async {
+    await _pumpApp(tester);
+
+    await tester.tap(_toolButton('笔'));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(400, 300), const Offset(160, 60));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_toolButton('选择'));
+    await tester.pumpAndSettle();
+    // 点笔迹的中点选中它
+    await tester.tapAt(const Offset(480, 330));
+    await tester.pumpAndSettle();
+
+    final controller = tester.widget<CanvasView>(find.byType(CanvasView)).controller;
+    expect(controller.singleSelected, isA<StrokeElement>());
+    expect(find.text('笔迹整理'), findsOneWidget);
+
+    // miuix 的 tooltip 不是 Material Tooltip，按控件本身定位。
+    await tester.tap(find.byWidgetPredicate(
+      (widget) => widget is WbIconButton && widget.tooltip == '整理成矩形',
+    ));
+    await tester.pumpAndSettle();
+
+    expect(controller.elements.single, isA<ShapeElement>());
+    expect((controller.elements.single as ShapeElement).shape, ShapeKind.rectangle);
+  });
+
   testWidgets('图层面板可以打开并隐藏元素', (tester) async {
     await _pumpApp(tester);
 
@@ -425,8 +484,8 @@ void main() {
     await tester.pumpWidget(const WbApp());
     await tester.pumpAndSettle();
 
-    // 紧凑模式同样保留完整的 19 张卡片（含「展台」）。
-    expect(find.byType(WbToolCard), findsNWidgets(19));
+    // 紧凑模式同样保留完整的 21 张卡片（含「展台」）。
+    expect(find.byType(WbToolCard), findsNWidgets(21));
     expect(find.text('空白画布'), findsOneWidget);
   });
 }

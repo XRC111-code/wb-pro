@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide Viewport;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../model/canvas_style.dart';
@@ -9,6 +10,7 @@ import '../model/element.dart';
 import '../model/geometry.dart';
 import '../model/snap_guides.dart';
 import '../state/editor_controller.dart';
+import '../state/laser_trail.dart';
 import '../state/viewport.dart';
 import '../render/painting.dart';
 import 'theme.dart';
@@ -22,7 +24,7 @@ const double _rotateHandleDistance = 26;
 /// 被一眼认成「辅助」而不是内容。
 const Color _kGuideColor = Color(0xFFFF3B6B);
 
-enum _DragMode { none, pan, move, resize, rotate, marquee, create, draw, erase, pinch }
+enum _DragMode { none, pan, move, resize, rotate, marquee, create, draw, erase, laser, pinch }
 
 class CanvasView extends StatefulWidget {
   const CanvasView({
@@ -56,11 +58,43 @@ class CanvasView extends StatefulWidget {
   State<CanvasView> createState() => CanvasViewState();
 }
 
-class CanvasViewState extends State<CanvasView> {
+class CanvasViewState extends State<CanvasView> with SingleTickerProviderStateMixin {
   EditorController get _controller => widget.controller;
 
   final Map<int, Offset> _pointers = <int, Offset>{};
   _DragMode _mode = _DragMode.none;
+
+  /// 画笔预览与框选矩形是「每帧都在变、但不需要重建 Widget 树」的状态。
+  ///
+  /// 以前这里走 setState：指针每移动一次，Listener / MouseRegion / ClipRect /
+  /// Stack 全部重建一遍。真正需要重画的只有 CustomPaint 一层，所以改成用
+  /// 一个 ValueNotifier 直接驱动 painter 的 repaint。重建成本从「整棵子树」
+  /// 降到「一次回调」。
+  final ValueNotifier<int> _overlay = ValueNotifier<int>(0);
+  WbElement? _preview;
+  Rect? _marquee;
+
+  void _pingOverlay() {
+    _overlay.value++;
+  }
+
+  // 激光笔
+  final LaserTrail _laser = LaserTrail();
+  late final Ticker _laserTicker = createTicker(_onLaserTick);
+
+  void _onLaserTick(Duration elapsed) {
+    if (!_laser.tick(elapsed)) {
+      _laserTicker.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _laserTicker.dispose();
+    _laser.dispose();
+    _overlay.dispose();
+    super.dispose();
+  }
 
   // 画笔
   List<Offset> _drawPoints = <Offset>[];
@@ -69,12 +103,6 @@ class CanvasViewState extends State<CanvasView> {
   double _smoothedPressure = 1;
   Duration _lastSampleTime = Duration.zero;
   Offset _lastSampleWorld = Offset.zero;
-
-  // 拖拽创建形状时的预览
-  WbElement? _preview;
-
-  // 框选
-  Rect? _marquee;
 
   // 变换基线：手势开始时的完整元素列表与选中快照
   List<WbElement> _baseline = const <WbElement>[];
@@ -172,6 +200,7 @@ class CanvasViewState extends State<CanvasView> {
 
     switch (_controller.tool) {
       case ToolKind.pen:
+      case ToolKind.highlighter:
         _controller.beginGesture();
         _mode = _DragMode.draw;
         _drawPoints = <Offset>[world];
@@ -181,8 +210,18 @@ class CanvasViewState extends State<CanvasView> {
         ];
         _lastSampleTime = event.timeStamp;
         _lastSampleWorld = world;
-        _preview = _controller.createStroke(_drawPoints, pressures: _drawPressures);
-        setState(() {});
+        _preview = _controller.createStroke(
+          _drawPoints,
+          pressures: _drawPressures,
+          highlighter: _controller.tool == ToolKind.highlighter,
+        );
+        _pingOverlay();
+        return;
+      case ToolKind.laser:
+        _mode = _DragMode.laser;
+        _laser.clear();
+        _laser.add(world, Duration.zero);
+        if (!_laserTicker.isTicking) _laserTicker.start();
         return;
       case ToolKind.eraser:
         _controller.beginGesture();
@@ -209,7 +248,7 @@ class CanvasViewState extends State<CanvasView> {
         _controller.beginGesture();
         _mode = _DragMode.create;
         _preview = _controller.createShape(_controller.tool, world, world);
-        setState(() {});
+        _pingOverlay();
         return;
       case ToolKind.hand:
         // 抓手在更上面已经处理过，这里补一个分支只是为了 switch 穷尽。
@@ -247,18 +286,21 @@ class CanvasViewState extends State<CanvasView> {
         // 采样去重：指针静止时仍会持续上报，全部收下会让点数暴涨，
         // 撤销一步要重绘几千个点。
         if (last == null || (world - last).distance > 1.2 / _viewport.zoom) {
-          _drawPoints = <Offset>[..._drawPoints, world];
-          _drawPressures = <double>[..._drawPressures, _pressureOf(event, world)];
+          _drawPoints.add(world);
+          _drawPressures.add(_pressureOf(event, world));
           _lastSampleTime = event.timeStamp;
           _lastSampleWorld = world;
           _preview = _controller.createStroke(
             _drawPoints,
             pressures: _drawPressures,
+            highlighter: _controller.tool == ToolKind.highlighter,
           );
-          setState(() {});
+          _pingOverlay();
         }
       case _DragMode.erase:
         _eraseAt(world);
+      case _DragMode.laser:
+        _laser.add(world, _laser.now);
       case _DragMode.move:
         final raw = world - _startWorld;
         final snap = _controller.snapSelection(_moveStartBounds.shift(raw));
@@ -274,14 +316,13 @@ class CanvasViewState extends State<CanvasView> {
           world,
           constrain: _shiftPressed,
         );
-        setState(() {});
+        _pingOverlay();
       case _DragMode.marquee:
-        setState(() {
-          _marquee = Rect.fromPoints(
-            _viewport.toScreen(_startWorld),
-            _viewport.toScreen(world),
-          );
-        });
+        _marquee = Rect.fromPoints(
+          _viewport.toScreen(_startWorld),
+          _viewport.toScreen(world),
+        );
+        _pingOverlay();
       case _DragMode.none:
       case _DragMode.pinch:
         break;
@@ -303,12 +344,19 @@ class CanvasViewState extends State<CanvasView> {
         _drawPressures = <double>[];
         _preview = null;
         if (points.isNotEmpty) {
-          final stroke = _controller.createStroke(points, pressures: pressures);
+          final stroke = _controller.createStroke(
+            points,
+            pressures: pressures,
+            highlighter: _controller.tool == ToolKind.highlighter,
+          );
           _controller.addElement(stroke, select: false, record: false);
         }
         _controller.endGesture();
       case _DragMode.erase:
         _controller.endGesture();
+      case _DragMode.laser:
+        // 松开手，尾迹继续自己淡完；不产生元素，也不进撤销栈。
+        break;
       case _DragMode.move:
       case _DragMode.resize:
       case _DragMode.rotate:
@@ -333,7 +381,7 @@ class CanvasViewState extends State<CanvasView> {
     _mode = _DragMode.none;
     _handle = null;
     _controller.clearGuides();
-    setState(() {});
+    _pingOverlay();
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
@@ -350,7 +398,7 @@ class CanvasViewState extends State<CanvasView> {
     _drawPoints = <Offset>[];
     _drawPressures = <double>[];
     _controller.clearGuides();
-    setState(() {});
+    _pingOverlay();
   }
 
   // ── 选择 / 变换 ────────────────────────────────────────────────────────────
@@ -418,7 +466,7 @@ class CanvasViewState extends State<CanvasView> {
     if (!_shiftPressed) _controller.clearSelection();
     _mode = _DragMode.marquee;
     _marquee = Rect.fromPoints(_viewport.toScreen(world), _viewport.toScreen(world));
-    setState(() {});
+    _pingOverlay();
   }
 
   /// 返回命中的控制点索引，8 表示旋转手柄。
@@ -651,16 +699,12 @@ class CanvasViewState extends State<CanvasView> {
   // ── 橡皮 / 双指 ────────────────────────────────────────────────────────────
 
   void _eraseAt(Offset world) {
-    final hit = _controller.hitTest(
-      world,
-      tolerance: 2 / _viewport.zoom + 1,
-      loose: false,
-    );
-    if (hit == null) return;
-    _controller.updateLive(
-      _controller.elements.where((e) => e.id != hit.id).toList(growable: false),
-    );
-    ImageRegistry.evict(hit.id);
+    // 橡皮的粗细按屏幕像素走：放大到 400% 时，一个世界单位只有 0.25 像素，
+    // 固定的世界半径会变成一根比针还细的橡皮。
+    final removed = _controller.eraseAt(world, radius: 12 / _viewport.zoom);
+    for (final id in removed) {
+      ImageRegistry.evict(id);
+    }
   }
 
   void _beginPinch() {
@@ -671,6 +715,7 @@ class CanvasViewState extends State<CanvasView> {
         _drawPoints = <Offset>[];
         _preview = null;
         _controller.cancelGesture();
+        _pingOverlay();
       }
       _mode = _DragMode.pinch;
       final points = _pointers.values.take(2).toList(growable: false);
@@ -787,8 +832,10 @@ class CanvasViewState extends State<CanvasView> {
                   CustomPaint(
                     painter: ScenePainter(
                       controller: _controller,
-                      preview: _preview,
-                      marquee: _marquee,
+                      overlay: _overlay,
+                      laser: _laser,
+                      previewOf: () => _preview,
+                      marqueeOf: () => _marquee,
                       // 底色来自文档，不是主题：同一份 .wbpro 换台机器、换个
                       // 系统主题，看到的必须是同一张图。批注展台时交给底图
                       // 铺，画布这一层必须透出来。
@@ -799,9 +846,8 @@ class CanvasViewState extends State<CanvasView> {
                           widget.backdrop == null && _controller.showGrid,
                       gridColor: gridOnCanvas(_controller.canvasColor),
                       selectionColor: WbTheme.accent,
-                      onImageReady: () {
-                        if (mounted) setState(() {});
-                      },
+                      // 图片解码完成 → 只重绘，不重建。
+                      onImageReady: _pingOverlay,
                     ),
                     child: const SizedBox.expand(),
                   ),
@@ -822,24 +868,39 @@ class CanvasViewState extends State<CanvasView> {
 class ScenePainter extends CustomPainter {
   ScenePainter({
     required this.controller,
+    required this.overlay,
+    required this.previewOf,
+    required this.marqueeOf,
+    this.laser,
     required this.gridColor,
     required this.selectionColor,
     this.background,
     this.showGrid = true,
-    this.preview,
-    this.marquee,
     this.onImageReady,
-  }) : super(repaint: controller);
+  }) : super(
+          // 三路重绘源：文档变了、画笔预览/框选变了、激光尾迹在动。
+          // 都不需要重建 Widget 树，只要重画这一层。
+          repaint: Listenable.merge(<Listenable?>[controller, overlay, laser]),
+        );
 
   final EditorController controller;
+
+  /// 画笔预览与框选矩形的变更信号。
+  final ValueNotifier<int> overlay;
+
+  /// 每次 paint 时现取 —— 不是构造时快照，否则 pointer move 时要重建
+  /// CustomPaint 才能拿到新预览。
+  final WbElement? Function() previewOf;
+  final Rect? Function() marqueeOf;
+
+  /// 激光笔尾迹。null 表示不显示。
+  final LaserTrail? laser;
 
   /// 空表示不铺底色（视频展台的实时画面透上来）。
   final Color? background;
   final bool showGrid;
   final Color gridColor;
   final Color selectionColor;
-  final WbElement? preview;
-  final Rect? marquee;
   final VoidCallback? onImageReady;
 
   @override
@@ -849,6 +910,8 @@ class ScenePainter extends CustomPainter {
     if (bg != null) {
       canvas.drawRect(Offset.zero & size, Paint()..color = bg);
     }
+    // 荧光笔在深色底上要换成滤色，否则正片叠底会把颜色压成一块黑。
+    final darkCanvas = (bg ?? const Color(0xFF0A0B0D)).computeLuminance() < 0.35;
 
     if (showGrid) {
       canvas.save();
@@ -867,15 +930,17 @@ class ScenePainter extends CustomPainter {
     canvas.save();
     canvas.scale(viewport.zoom);
     canvas.translate(-viewport.pan.dx, -viewport.pan.dy);
+    // 只给视口内的图片排解码。屏幕外的图片解出来也看不见，白白占内存。
+    final cull = viewport.visibleWorld.inflate(160);
     for (final element in controller.elements) {
-      if (element is ImageElement && element.visible) {
+      if (element is ImageElement && element.visible && element.frame.overlaps(cull)) {
         ImageRegistry.ensure(element, onImageReady ?? () {});
       }
     }
-    paintScene(canvas, controller.elements, viewport.visibleWorld);
-    final ghost = preview;
+    paintScene(canvas, controller.elements, viewport.visibleWorld, darkCanvas: darkCanvas);
+    final ghost = previewOf();
     if (ghost != null) {
-      paintElement(canvas, ghost);
+      paintElement(canvas, ghost, darkCanvas: darkCanvas);
     }
     canvas.restore();
 
@@ -883,7 +948,81 @@ class ScenePainter extends CustomPainter {
     // 参考线画在选中框之上：吸附发生时，被对齐的那条边往往正好被选中框
     // 压着，画在下面等于没画。
     _paintGuides(canvas, viewport);
-    _paintMarquee(canvas);
+    _paintMarquee(canvas, marqueeOf());
+    // 激光笔永远在最上层：它是给观众看的指示器，被选中框盖住就失去意义了。
+    final trail = laser;
+    if (trail != null) _paintLaser(canvas, viewport, trail);
+  }
+
+  /// 激光笔。画在屏幕坐标里，粗细不随缩放变 —— 它是「指点」而不是画上去
+  /// 的一笔，放大画面时指示器不应该跟着变成一根柱子。
+  void _paintLaser(Canvas canvas, Viewport viewport, LaserTrail trail) {
+    final points = trail.points;
+    if (points.isEmpty) return;
+    final now = trail.now;
+
+    if (points.length == 1) {
+      final p = viewport.toScreen(points.first.position);
+      final t = trail.opacityAt(points.first, now);
+      if (t <= 0) return;
+      canvas.drawCircle(
+        p,
+        9,
+        Paint()
+          ..color = const Color(0xFFFF3B4A).withValues(alpha: 0.30 * t)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
+      );
+      canvas.drawCircle(
+        p,
+        4,
+        Paint()..color = const Color(0xFFFF7C86).withValues(alpha: 0.95 * t),
+      );
+      return;
+    }
+
+    for (var i = 1; i < points.length; i++) {
+      final t = trail.opacityAt(points[i], now);
+      if (t <= 0) continue;
+      final a = viewport.toScreen(points[i - 1].position);
+      final b = viewport.toScreen(points[i].position);
+      // 外层光晕 + 内层亮芯。两层都是同一条线，只是宽度和模糊不同。
+      canvas.drawLine(
+        a,
+        b,
+        Paint()
+          ..color = const Color(0xFFFF3B4A).withValues(alpha: 0.26 * t)
+          ..strokeWidth = 7 + 4 * t
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+      );
+      canvas.drawLine(
+        a,
+        b,
+        Paint()
+          ..color = const Color(0xFFFF4D5C).withValues(alpha: 0.85 * t)
+          ..strokeWidth = 2 + 3 * t
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    // 笔头亮点：轨迹淡出时它先消失，但「现在指在哪」要一直清楚。
+    final head = points.last;
+    final t = trail.opacityAt(head, now);
+    if (t > 0) {
+      final p = viewport.toScreen(head.position);
+      canvas.drawCircle(
+        p,
+        10,
+        Paint()
+          ..color = const Color(0xFFFF3B4A).withValues(alpha: 0.28 * t)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+      );
+      canvas.drawCircle(
+        p,
+        4.5,
+        Paint()..color = const Color(0xFFFF7C86).withValues(alpha: 0.95 * t),
+      );
+    }
   }
 
   /// 对齐参考线。画在屏幕坐标里：1 物理像素的细线，不跟着缩放变粗。
@@ -1001,8 +1140,7 @@ class ScenePainter extends CustomPainter {
     }
   }
 
-  void _paintMarquee(Canvas canvas) {
-    final rect = marquee;
+  void _paintMarquee(Canvas canvas, Rect? rect) {
     if (rect == null) return;
     canvas.drawRect(
       rect,
@@ -1019,8 +1157,9 @@ class ScenePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ScenePainter oldDelegate) =>
-      oldDelegate.preview != preview ||
-      oldDelegate.marquee != marquee ||
       oldDelegate.background != background ||
+      oldDelegate.showGrid != showGrid ||
+      oldDelegate.gridColor != gridColor ||
+      oldDelegate.selectionColor != selectionColor ||
       oldDelegate.controller != controller;
 }

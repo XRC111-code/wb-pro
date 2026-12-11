@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../model/canvas_style.dart';
 import '../model/element.dart';
 import '../model/geometry.dart';
+import '../model/ink_ops.dart';
 import '../model/snap_guides.dart';
 import '../model/text_metrics.dart';
 import '../util/id.dart';
@@ -18,7 +19,9 @@ enum ToolKind {
   select,
   hand,
   pen,
+  highlighter,
   eraser,
+  laser,
   rectangle,
   ellipse,
   diamond,
@@ -33,7 +36,9 @@ extension ToolKindLabel on ToolKind {
         ToolKind.select => '选择',
         ToolKind.hand => '抓手',
         ToolKind.pen => '画笔',
+        ToolKind.highlighter => '荧光笔',
         ToolKind.eraser => '橡皮',
+        ToolKind.laser => '激光笔',
         ToolKind.rectangle => '矩形',
         ToolKind.ellipse => '椭圆',
         ToolKind.diamond => '菱形',
@@ -400,6 +405,58 @@ class EditorController extends ChangeNotifier {
     _selection = <String>{..._selection}..remove(id);
     _dirty = true;
     notifyListeners();
+  }
+
+  /// 橡皮擦一下。
+  ///
+  /// 笔迹按橡皮圆切开 —— 擦中间，两头还在；其余元素整条删除。这是「分区
+  /// 橡皮」和「整条删除」的区别：课堂上擦一个写错的字，不该把整行板书
+  /// 一起抹掉。
+  ///
+  /// 返回被整条删除的元素 id，UI 用它释放图片解码缓存。笔迹只是被切开
+  /// （换了新 id），不在返回值里。
+  ///
+  /// 手势过程中调用，不自己记历史 —— 撤销一次要退回整个擦除动作。
+  Set<String> eraseAt(Offset world, {required double radius}) {
+    final hit = hitTest(world, tolerance: radius, loose: false);
+    if (hit == null) return const <String>{};
+
+    if (hit is StrokeElement) {
+      final pieces = splitStroke(hit, world: world, radius: radius);
+      // 返回的仍是同一个对象：这一下只是擦到了包围盒边缘，笔迹没断。
+      if (pieces.length == 1 && identical(pieces.first, hit)) {
+        return const <String>{};
+      }
+      final next = <WbElement>[];
+      for (final element in _elements) {
+        if (element.id == hit.id) {
+          next.addAll(pieces);
+        } else {
+          next.add(element);
+        }
+      }
+      _elements = next;
+      _selection = <String>{..._selection}..remove(hit.id);
+      _dirty = true;
+      notifyListeners();
+      return const <String>{};
+    }
+
+    _elements = _elements.where((e) => e.id != hit.id).toList(growable: false);
+    _selection = <String>{..._selection}..remove(hit.id);
+    _dirty = true;
+    notifyListeners();
+    return <String>{hit.id};
+  }
+
+  /// 把一条笔迹整理成规整图形。保留原 id，撤销一次回到手写版。
+  bool convertInk(String id, InkShape target) {
+    final index = _elements.indexWhere((e) => e.id == id);
+    if (index < 0) return false;
+    final element = _elements[index];
+    if (element is! StrokeElement) return false;
+    updateElement(inkToShape(element, target));
+    return true;
   }
 
   void deleteSelection() {
@@ -943,13 +1000,22 @@ class EditorController extends ChangeNotifier {
   /// 原来长得不一样，虽然功能上没错，但看着像丢了一次编辑。
   int _nextSeed() => (_seedCounter += 7919) & 0x7fffffff;
 
-  StrokeElement createStroke(List<Offset> worldPoints, {List<double>? pressures}) {
+  StrokeElement createStroke(
+    List<Offset> worldPoints, {
+    List<double>? pressures,
+    bool highlighter = false,
+  }) {
     final points = worldPoints.map(_snap).toList(growable: false);
     Rect bounds = Rect.fromCircle(center: points.first, radius: 0.5);
     for (final p in points) {
       bounds = bounds.expandToInclude(Rect.fromCircle(center: p, radius: 0.5));
     }
-    final pad = _style.strokeWidth / 2 + 0.5;
+    // 荧光笔是宽头马克笔：以画笔粗细为基准放大，但保证最小 14 —— 再细就
+    // 不像「涂亮」而像一条彩色线了。
+    final width = highlighter
+        ? math.max(_style.strokeWidth * 4.5, 14.0)
+        : _style.strokeWidth;
+    final pad = width / 2 + 0.5;
     final frame = bounds.inflate(pad);
 
     // 压力数组长度必须和点一一对应，否则宁可不存。设备没提供压感时上游
@@ -957,7 +1023,11 @@ class EditorController extends ChangeNotifier {
     //
     // 再加一道「全零」检查：有些平台会稳定上报 pressure = 0，长度对得上但
     // 数值没有意义。存下来只会得到一条全程最细的线。
-    final usable = pressures != null &&
+    //
+    // 荧光笔不存压力：马克笔的笔尖是宽的，粗细变化只会让它看起来像一支
+    // 漏墨的笔。
+    final usable = !highlighter &&
+        pressures != null &&
         pressures.length == points.length &&
         pressures.any((p) => p > 0.01);
     return StrokeElement(
@@ -965,8 +1035,9 @@ class EditorController extends ChangeNotifier {
       frame: frame,
       points: points.map((p) => p - frame.topLeft).toList(growable: false),
       color: _style.stroke,
-      strokeWidth: _style.strokeWidth,
+      strokeWidth: width,
       pressures: usable ? List<double>.unmodifiable(pressures) : const <double>[],
+      highlighter: highlighter,
     );
   }
 

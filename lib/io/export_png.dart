@@ -59,7 +59,13 @@ Future<Uint8List> exportPng(
   if (background != null) {
     canvas.drawRect(area, Paint()..color = background);
   }
-  paintScene(canvas, elements, area);
+  // 荧光笔在深色底上要用滤色，导出结果必须和屏幕上一致。
+  paintScene(
+    canvas,
+    elements,
+    area,
+    darkCanvas: (background ?? const Color(0xFFFFFFFF)).computeLuminance() < 0.35,
+  );
 
   final picture = recorder.endRecording();
   try {

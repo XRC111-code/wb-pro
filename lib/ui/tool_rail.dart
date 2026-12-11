@@ -43,10 +43,22 @@ const List<ToolDescriptor> kTools = <ToolDescriptor>[
       shortcut: 'P',
       group: 1),
   ToolDescriptor(
+      kind: ToolKind.highlighter,
+      icon: Icons.border_color_outlined,
+      label: '荧光',
+      shortcut: 'M',
+      group: 1),
+  ToolDescriptor(
       kind: ToolKind.eraser,
       icon: Icons.auto_fix_normal_outlined,
       label: '橡皮',
       shortcut: 'E',
+      group: 1),
+  ToolDescriptor(
+      kind: ToolKind.laser,
+      icon: Icons.highlight_alt,
+      label: '激光',
+      shortcut: 'K',
       group: 1),
   ToolDescriptor(
       kind: ToolKind.rectangle,

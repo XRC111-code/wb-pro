@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -72,6 +73,10 @@ class _HomePageState extends State<HomePage> {
   bool _stageOpen = false;
   bool _busy = false;
   late final StageController _stage;
+
+  /// 文档创建时间。必须跨自动保存保持稳定：每次编码都取 `DateTime.now()`
+  /// 会让文件的 createdAt 一路漂到「最后一次保存」。
+  DateTime? _createdAt;
 
   /// 批注模式：展台画面垫在画布最底下，直接在上面圈。
   ///
@@ -282,7 +287,18 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _writeAutosave() async {
     if (!_controller.dirty) return;
-    await AutosaveStore.write(_buildDocument().encode());
+    final document = _buildDocument();
+    String json;
+    try {
+      // 编码是纯 CPU 活：JSON 拼装 + 图片 base64。文档一大（几张展台抓拍），
+      // 在主线程做会直接卡住一帧，而自动保存是每 2 秒可能触发一次的。
+      // 丢到后台 isolate，前端照常响应。
+      json = await Isolate.run(() => document.encode());
+    } catch (_) {
+      // 平台不支持后台 isolate 时退回主线程：慢一点，但绝不能丢存档。
+      json = document.encode();
+    }
+    await AutosaveStore.write(json);
   }
 
   Future<void> _checkAutosave() async {
@@ -308,11 +324,13 @@ class _HomePageState extends State<HomePage> {
         canvasColor: _controller.canvasColor,
         pan: _controller.viewport.pan,
         zoom: _controller.viewport.zoom,
+        createdAt: _createdAt,
       );
 
   void _loadDocument(WbDocument document, {String? path}) {
     _cancelEditing();
     ImageRegistry.clear();
+    _createdAt = document.createdAt ?? DateTime.now();
     _controller.loadDocument(
       name: document.name,
       elements: document.elements,
@@ -779,7 +797,10 @@ class _HomePageState extends State<HomePage> {
     bind(LogicalKeyboardKey.keyV, () => _controller.setTool(ToolKind.select));
     bind(LogicalKeyboardKey.keyH, () => _controller.setTool(ToolKind.hand));
     bind(LogicalKeyboardKey.keyP, () => _controller.setTool(ToolKind.pen));
+    bind(LogicalKeyboardKey.keyM,
+        () => _controller.setTool(ToolKind.highlighter));
     bind(LogicalKeyboardKey.keyE, () => _controller.setTool(ToolKind.eraser));
+    bind(LogicalKeyboardKey.keyK, () => _controller.setTool(ToolKind.laser));
     bind(
         LogicalKeyboardKey.keyR, () => _controller.setTool(ToolKind.rectangle));
     bind(LogicalKeyboardKey.keyO, () => _controller.setTool(ToolKind.ellipse));
