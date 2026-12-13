@@ -162,7 +162,7 @@ Future<void> showAboutWbPro(BuildContext context) {
             ),
             const SizedBox(width: 10),
             const Text(
-              '1.6.0',
+              '1.7.0',
               style: TextStyle(
                 fontFamily: WbTheme.fontFamily,
                 fontSize: 13,
