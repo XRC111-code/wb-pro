@@ -426,9 +426,10 @@ class _IconPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: MiuixTooltipBox(
-        positioning: MiuixTooltipAnchorPosition.below,
-        tooltip: (context, scope) => MiuixPlainTooltip(scope: scope, child: Text(tooltip)),
+      child: Tooltip(
+        message: tooltip,
+        waitDuration: const Duration(milliseconds: 420),
+        preferBelow: true,
         child: MiuixIconButton(
           onPressed: onTap,
           backgroundColor: active ? Colors.white.withValues(alpha: 0.16) : null,

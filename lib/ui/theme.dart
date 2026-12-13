@@ -52,6 +52,16 @@ class WbTheme {
   /// 底部工具条总高度（含上下内边距）。
   static const double shellBarHeight = 70;
 
+  /// 深绿外壳上的文字、次要文字与悬停底色。菜单浮层和底栏共用一套，
+  /// 保证「从工具条长出来的」这件事在颜色上就说得通。
+  static const Color shellInk = Color(0xFFE8EFEC);
+  static const Color shellMuted = Color(0xFF93A89F);
+  static const Color shellHover = Color(0x14FFFFFF);
+
+  /// 浮在画布中央的对话框底色：比外壳亮一档，否则深色画布上只剩一圈阴影，
+  /// 看不出边界。
+  static const Color shellRaised = Color(0xFF1A3A2D);
+
   // 画布底色不在这里：它属于文档（见 model/canvas_style.dart），同一份 .wbpro
   // 在深浅色界面里打开必须长得一样。主题只管外围的 chrome。
 

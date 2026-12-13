@@ -22,8 +22,10 @@ import '../state/stage_controller.dart';
 import '../util/id.dart';
 import 'actions.dart';
 import 'canvas_view.dart';
+import 'dialog.dart';
 import 'inspector_panel.dart';
 import 'layer_panel.dart';
+import 'menu_panel.dart';
 import 'shortcut_sheet.dart';
 import 'stage_backdrop.dart';
 import 'stage_view.dart';
@@ -83,13 +85,17 @@ class _HomePageState extends State<HomePage> {
   /// 和全屏取景分开两个状态，是因为它们的「画面属于谁」不一样：全屏时画面
   /// 是主角，画布不存在；批注时画面只是画布上的一张底图，笔迹才是主角。
   bool _stageAnnotating = false;
+
   /// 画面在画布世界坐标里占的矩形。批注和抓拍都用它，圈才不会漂。
   Rect? _stageFrame;
+
   /// 进入批注模式时已有多少元素：这之后新增的才算「这一批批注」。
   int _annotationBase = 0;
+
   /// 抓拍 / 退出正在进行。都是「读一帧、写一次文档」的异步动作，连点两下
   /// 会插两张图、或者在同一帧上退两次。
   bool _stageBusy = false;
+
   /// 展台控制器是不是自己创建的。外部注入（测试）时不能替人家 dispose。
   late final bool _ownsStage;
 
@@ -237,7 +243,8 @@ class _HomePageState extends State<HomePage> {
   /// 把一帧插到画布上给定位置。
   ///
   /// [at] 是插入层级：图要垫在这一批批注下面，否则会把刚画的圈盖住。
-  void _insertStageShot(StageShot shot, Rect frame, {int? at, bool select = true}) {
+  void _insertStageShot(StageShot shot, Rect frame,
+      {int? at, bool select = true}) {
     final element = ImageElement(
       id: newId('el'),
       frame: frame,
@@ -255,16 +262,19 @@ class _HomePageState extends State<HomePage> {
   /// 缩放看字，再大一次展台抓拍就顶满整块画布。抓完自动选中，方便立刻拖动。
   Future<void> _captureStage(StageShot shot) async {
     const maxSide = 640.0;
-    final scale = math.min(1.0, maxSide / math.max(shot.size.width, shot.size.height));
+    final scale =
+        math.min(1.0, maxSide / math.max(shot.size.width, shot.size.height));
     final size = Size(shot.size.width * scale, shot.size.height * scale);
     final viewport = _controller.viewport;
     final center = viewport.size.isEmpty
         ? Offset.zero
-        : viewport.toWorld(Offset(viewport.size.width / 2, viewport.size.height / 2));
+        : viewport
+            .toWorld(Offset(viewport.size.width / 2, viewport.size.height / 2));
 
     final element = ImageElement(
       id: newId('el'),
-      frame: Rect.fromCenter(center: center, width: size.width, height: size.height),
+      frame: Rect.fromCenter(
+          center: center, width: size.width, height: size.height),
       bytes: shot.bytes,
       mimeType: 'image/png',
       label: '展台 ${DateTime.now().toString().substring(0, 16)}',
@@ -412,9 +422,23 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _renameDocument() async {
-    final name = await showDialog<String>(
+    final key = GlobalKey<_RenameContentState>();
+    final name = await showWbDialog<String>(
       context: context,
-      builder: (context) => _RenameDialog(initial: _controller.name),
+      title: '重命名白板',
+      width: 380,
+      child: _RenameContent(key: key, initial: _controller.name),
+      actions: <Widget>[
+        WbDialogAction(
+          label: '取消',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        WbDialogAction(
+          label: '确定',
+          primary: true,
+          onPressed: () => key.currentState?.submit(),
+        ),
+      ],
     );
     if (name != null) {
       _controller.rename(name);
@@ -439,9 +463,17 @@ class _HomePageState extends State<HomePage> {
   /// 翻转了，明确说一句 —— 用户看到工具栏颜色变了却不知道为什么，比看不见
   /// 线条更让人困惑。
   Future<void> _chooseCanvasColor() async {
-    final preset = await showDialog<CanvasPreset>(
+    final preset = await showWbDialog<CanvasPreset>(
       context: context,
-      builder: (context) => _CanvasColorDialog(current: _controller.canvasColor),
+      title: '画布底色',
+      width: 470,
+      child: _CanvasColorContent(current: _controller.canvasColor),
+      actions: <Widget>[
+        WbDialogAction(
+          label: '取消',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
     );
     if (preset == null) return;
     final before = _controller.style.stroke;
@@ -451,7 +483,8 @@ class _HomePageState extends State<HomePage> {
       _notice('画布已换成「${preset.name}」。已画的内容不会自动换色，'
           '选中后可在属性面板里调；新画的笔已改为${isDarkCanvas(preset.color) ? '浅色' : '深色'}。');
     } else if (inkChanged) {
-      _notice('画布已换成「${preset.name}」，默认画笔改为${isDarkCanvas(preset.color) ? '浅色' : '深色'}。');
+      _notice(
+          '画布已换成「${preset.name}」，默认画笔改为${isDarkCanvas(preset.color) ? '浅色' : '深色'}。');
     }
   }
 
@@ -471,41 +504,31 @@ class _HomePageState extends State<HomePage> {
     String confirmLabel = '确定',
     bool danger = false,
   }) async {
-    final result = await showDialog<bool>(
+    final result = await showWbDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(width: 360, child: Text(message)),
-        actions: <Widget>[
-          MiuixTextButton(
-            '取消',
-            onPressed: () => Navigator.of(context).pop(false),
-            minWidth: 0,
-            minHeight: 0,
-            cornerRadius: 10,
-            insideMargin:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-            textStyle: const TextStyle(fontSize: 14),
-          ),
-          MiuixButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            minWidth: 0,
-            minHeight: 0,
-            cornerRadius: 10,
-            insideMargin:
-                const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-            colors: danger
-                ? const MiuixButtonColors(
-                    color: Color(0xFFE94634),
-                    disabledColor: Color(0xFFF3C9C4),
-                    contentColor: Colors.white,
-                    disabledContentColor: Colors.white,
-                  )
-                : MiuixButtonDefaults.buttonColorsPrimary(context),
-            child: Text(confirmLabel, style: const TextStyle(fontSize: 14)),
-          ),
-        ],
+      title: title,
+      width: 400,
+      child: Text(
+        message,
+        style: const TextStyle(
+          fontFamily: WbTheme.fontFamily,
+          fontSize: 13,
+          height: 1.6,
+          color: WbTheme.shellMuted,
+        ),
       ),
+      actions: <Widget>[
+        WbDialogAction(
+          label: '取消',
+          onPressed: () => Navigator.of(context).pop(false),
+        ),
+        WbDialogAction(
+          label: confirmLabel,
+          primary: true,
+          danger: danger,
+          onPressed: () => Navigator.of(context).pop(true),
+        ),
+      ],
     );
     return result ?? false;
   }
@@ -767,7 +790,8 @@ class _HomePageState extends State<HomePage> {
         zoomToFit: _zoomToFit,
         toggleGrid: () => _controller.setShowGrid(!_controller.showGrid),
         toggleSnap: () => _controller.setSnapToGrid(!_controller.snapToGrid),
-        toggleGuides: () => _controller.setSmartGuides(!_controller.smartGuides),
+        toggleGuides: () =>
+            _controller.setSmartGuides(!_controller.smartGuides),
         chooseCanvasColor: _chooseCanvasColor,
       );
 
@@ -870,13 +894,12 @@ class _HomePageState extends State<HomePage> {
 
     // 视图
     bind(LogicalKeyboardKey.keyV, _openStage, ctrl: true, shift: true);
-    bind(LogicalKeyboardKey.keyL, () => setState(() => _layersOpen = !_layersOpen),
+    bind(LogicalKeyboardKey.keyL,
+        () => setState(() => _layersOpen = !_layersOpen),
         ctrl: true, shift: true);
-    bind(
-        LogicalKeyboardKey.keyP,
+    bind(LogicalKeyboardKey.keyP,
         () => setState(() => _inspectorOpen = !_inspectorOpen),
-        ctrl: true,
-        alt: true);
+        ctrl: true, alt: true);
 
     // 帮助
     bind(LogicalKeyboardKey.slash, () => showShortcutsDialog(context),
@@ -919,7 +942,9 @@ class _HomePageState extends State<HomePage> {
         bindings: _editingId == null
             // 展台全屏盖住画布时不接画布快捷键，否则在展台里按 R 会顺手把
             // 画布工具切成矩形。
-            ? (_stageOpen ? const <ShortcutActivator, VoidCallback>{} : _bindings())
+            ? (_stageOpen
+                ? const <ShortcutActivator, VoidCallback>{}
+                : _bindings())
             : const <ShortcutActivator, VoidCallback>{},
         child: Focus(
           autofocus: true,
@@ -1003,8 +1028,7 @@ class _HomePageState extends State<HomePage> {
                       left: WbTheme.inset,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
-                          maxHeight:
-                              MediaQuery.sizeOf(context).height -
+                          maxHeight: MediaQuery.sizeOf(context).height -
                               72 -
                               WbTheme.shellBarHeight -
                               WbTheme.inset,
@@ -1025,8 +1049,7 @@ class _HomePageState extends State<HomePage> {
                       // bottom 会让分区少的元素（比如一张图片）也撑成满屏。
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
-                          maxHeight:
-                              MediaQuery.sizeOf(context).height -
+                          maxHeight: MediaQuery.sizeOf(context).height -
                               72 -
                               WbTheme.shellBarHeight -
                               WbTheme.inset,
@@ -1088,7 +1111,7 @@ class _HomePageState extends State<HomePage> {
                           onClear: _actions.clearCanvas,
                           onMenu: _openMainMenu,
                           onSave: _actions.save,
-                          onMore: _openMoreSheet,
+                          onMore: _openMore,
                         ),
                       ),
                     ),
@@ -1171,10 +1194,12 @@ class _HomePageState extends State<HomePage> {
             minWidth: 0,
             minHeight: 0,
             cornerRadius: 999,
-            insideMargin: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            insideMargin:
+                const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
             colors: MiuixButtonColors(
               color: WbTheme.activeColor(context),
-              disabledColor: WbTheme.activeColor(context).withValues(alpha: 0.55),
+              disabledColor:
+                  WbTheme.activeColor(context).withValues(alpha: 0.55),
               contentColor: Colors.white,
               disabledContentColor: Colors.white70,
             ),
@@ -1312,131 +1337,312 @@ class _HomePageState extends State<HomePage> {
   ///
   /// 走底部弹层而不是顶栏下拉：菜单按钮现在在屏幕最下方，往上弹贴合手指/
   /// 鼠标的来向；顶栏下拉从底部按钮弹出来会横跨整个窗口。
+  /// 菜单按钮。
+  ///
+  /// 桌面：在底栏上方弹一块深绿浮层，画布不压暗，点别处收起。
+  /// 窄屏：仍是底部弹层 —— 手机上手能够到底部，这是对的交互。
   void _openMainMenu() {
-    // compact 在 build() 里是局部变量，方法体里拿不到，这里现算一次。
     final narrow = MediaQuery.sizeOf(context).width < WbTheme.compactBreakpoint;
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheetContext) => _MainMenuSheet(
-        controller: _controller,
-        actions: _actions,
-        onToggleInspector: () {
-          Navigator.of(sheetContext).pop();
-          if (narrow) {
-            _openInspectorSheet();
-          } else {
-            setState(() => _inspectorOpen = !_inspectorOpen);
-          }
-        },
-        onToggleLayers: () {
-          Navigator.of(sheetContext).pop();
-          setState(() => _layersOpen = !_layersOpen);
-        },
-        onRestoreAutosave: _restoreAutosave,
-        hasAutosave: _recovery != null,
+    if (narrow) {
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: WbTheme.shell,
+        isScrollControlled: true,
+        constraints: const BoxConstraints(maxWidth: 520),
+        builder: (sheetContext) => SafeArea(
+          child: WbMenuContent(
+            title: _controller.name,
+            dirty: _controller.dirty,
+            onTitleTap: () {
+              Navigator.of(sheetContext).pop();
+              _actions.renameDocument();
+            },
+            children: _mainMenuGroups(
+              run: (action) {
+                Navigator.of(sheetContext).pop();
+                action();
+              },
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    _showPopover(
+      alignment: Alignment.bottomLeft,
+      builder: (popoverContext) => WbMenuPanel(
+        width: 560,
+        maxHeight: 620,
+        child: WbMenuContent(
+          title: _controller.name,
+          dirty: _controller.dirty,
+          onTitleTap: () {
+            Navigator.of(popoverContext).pop();
+            _actions.renameDocument();
+          },
+          children: <Widget>[
+            _menuColumns(_mainMenuGroups(run: (action) {
+              Navigator.of(popoverContext).pop();
+              action();
+            })),
+          ],
+        ),
       ),
     );
   }
 
-  /// 底栏「更多」：不常驻但常用的操作，免得它们挤满工具条。
-  void _openMoreSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+  void _openMore() {
+    final narrow = MediaQuery.sizeOf(context).width < WbTheme.compactBreakpoint;
+    if (narrow) {
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: WbTheme.shell,
+        isScrollControlled: true,
+        constraints: const BoxConstraints(maxWidth: 520),
+        builder: (sheetContext) => SafeArea(
+          child: WbMenuContent(
+            title: '更多',
+            children: <Widget>[
+              WbMenuGroup(
+                title: '操作',
+                children: _moreItems(run: (action) {
+                  Navigator.of(sheetContext).pop();
+                  action();
+                }),
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+    _showPopover(
+      alignment: Alignment.bottomRight,
+      builder: (popoverContext) => WbMenuPanel(
+        width: 280,
+        maxHeight: 420,
+        child: WbMenuContent(
+          title: '更多',
           children: <Widget>[
-            ListTile(
-              leading: const Icon(Icons.redo),
-              title: const Text('重做'),
-              subtitle: const Text('Ctrl+Shift+Z'),
-              enabled: _controller.canRedo,
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _actions.redo();
-              },
+            WbMenuGroup(
+              title: '操作',
+              children: _moreItems(run: (action) {
+                Navigator.of(popoverContext).pop();
+                action();
+              }),
             ),
-            ListTile(
-              leading: const Icon(Icons.image_outlined),
-              title: const Text('导出 PNG'),
-              subtitle: const Text('按内容范围渲染，2 倍像素密度'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _actions.exportPng();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.timeline),
-              title: const Text('导出 SVG'),
-              subtitle: const Text('矢量格式，可在 Figma / Illustrator 里编辑'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _actions.exportSvg();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.palette_outlined),
-              title: const Text('画布底色'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _actions.chooseCanvasColor();
-              },
-            ),
-            const SizedBox(height: 8),
           ],
         ),
       ),
+    );
+  }
+
+  /// 桌面端的锚定浮层。
+  ///
+  /// 用自己的 route 而不是在 Stack 里加一层：菜单打开时 HomePage 不重建，
+  /// 底栏那批 miuix tooltip 就不会在 build 期间被 markNeedsBuild（那是
+  /// miuix 1.3 的一个坑，tooltip 正在显示时更新宿主 widget 会直接报错）。
+  /// 遮罩保持透明：点击照样能把菜单关掉，但画布不会被压暗。
+  Future<void> _showPopover({
+    required Alignment alignment,
+    required WidgetBuilder builder,
+  }) {
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭菜单',
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 130),
+      pageBuilder: (popoverContext, _, __) => Align(
+        alignment: alignment,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            WbTheme.inset,
+            0,
+            WbTheme.inset,
+            WbTheme.shellBarHeight + 6,
+          ),
+          child: builder(popoverContext),
+        ),
+      ),
+      transitionBuilder: (context, animation, _, child) => FadeTransition(
+        opacity: animation,
+        child: child,
+      ),
+    );
+  }
+
+  /// 窄屏下属性面板是 bottom sheet，桌面是右侧浮层 —— 菜单项要按宽度分流。
+  void _toggleInspectorFromMenu() {
+    final narrow = MediaQuery.sizeOf(context).width < WbTheme.compactBreakpoint;
+    if (narrow) {
+      _openInspectorSheet();
+    } else {
+      setState(() => _inspectorOpen = !_inspectorOpen);
+    }
+  }
+
+  /// 菜单的四个分组。`run` 负责「先关菜单再执行」：桌面浮层和手机 sheet
+  /// 的关闭方式不同，但内容必须是同一份，否则两边会慢慢漂移。
+  ///
+  /// 返回分组而不是平铺列表：桌面浮层把四组排成两列（文件+视图 / 编辑+
+  /// 帮助），高度减半、不用滚动；窄屏 sheet 仍按顺序单列。
+  List<Widget> _mainMenuGroups({required void Function(VoidCallback) run}) {
+    final hasSelection = _controller.selection.isNotEmpty;
+
+    Widget item(
+      IconData icon,
+      String label,
+      VoidCallback? onTap, {
+      String? shortcut,
+      bool danger = false,
+    }) {
+      return WbMenuItem(
+        icon: icon,
+        label: label,
+        shortcut: shortcut,
+        danger: danger,
+        onTap: onTap == null ? null : () => run(onTap),
+      );
+    }
+
+    return <Widget>[
+      WbMenuGroup(title: '文件', children: <Widget>[
+        item(Icons.note_add_outlined, '新建', _actions.newDocument,
+            shortcut: 'Ctrl+N'),
+        item(Icons.folder_open_outlined, '打开…', _actions.openDocument,
+            shortcut: 'Ctrl+O'),
+        if (_recovery != null) item(Icons.restore, '恢复自动存档…', _restoreAutosave),
+        item(Icons.drive_file_rename_outline, '重命名…', _actions.renameDocument),
+        item(Icons.save_outlined, '保存', _actions.save, shortcut: 'Ctrl+S'),
+        item(Icons.save_as_outlined, '另存为…', _actions.saveAs,
+            shortcut: 'Ctrl+Shift+S'),
+        item(Icons.image_outlined, '导出 PNG…', _actions.exportPng,
+            shortcut: 'Ctrl+E'),
+        item(Icons.timeline, '导出 SVG…', _actions.exportSvg),
+        item(Icons.add_photo_alternate_outlined, '插入图片…', _actions.importImage),
+        item(Icons.videocam_outlined, '视频展台…', _actions.openStage,
+            shortcut: 'Ctrl+Shift+V'),
+      ]),
+      WbMenuGroup(title: '编辑', children: <Widget>[
+        item(Icons.undo, '撤销', _controller.canUndo ? _actions.undo : null,
+            shortcut: 'Ctrl+Z'),
+        item(Icons.redo, '重做', _controller.canRedo ? _actions.redo : null,
+            shortcut: 'Ctrl+Shift+Z'),
+        item(Icons.content_cut, '剪切',
+            hasSelection ? _actions.cutSelection : null,
+            shortcut: 'Ctrl+X'),
+        item(Icons.content_copy, '复制',
+            hasSelection ? _actions.copySelection : null,
+            shortcut: 'Ctrl+C'),
+        item(Icons.content_paste, '粘贴', _actions.paste, shortcut: 'Ctrl+V'),
+        item(Icons.copy_all_outlined, '创建副本',
+            hasSelection ? _actions.duplicateSelection : null,
+            shortcut: 'Ctrl+D'),
+        item(Icons.delete_outline, '删除',
+            hasSelection ? _actions.deleteSelection : null,
+            shortcut: 'Del', danger: true),
+        item(Icons.select_all, '全选', _actions.selectAll, shortcut: 'Ctrl+A'),
+        item(Icons.palette_outlined, '画布底色…', _actions.chooseCanvasColor),
+      ]),
+      WbMenuGroup(title: '视图', children: <Widget>[
+        item(Icons.grid_on, _controller.showGrid ? '隐藏网格' : '显示网格',
+            _actions.toggleGrid,
+            shortcut: 'Ctrl+G'),
+        item(Icons.straighten, _controller.snapToGrid ? '关闭吸附' : '吸附到网格',
+            _actions.toggleSnap,
+            shortcut: 'Ctrl+Shift+G'),
+        item(
+            Icons.align_horizontal_left,
+            _controller.smartGuides ? '关闭智能参考线' : '开启智能参考线',
+            _actions.toggleGuides),
+        item(Icons.tune, '属性面板', _toggleInspectorFromMenu,
+            shortcut: 'Ctrl+Alt+P'),
+        item(Icons.layers_outlined, '图层面板', _actions.toggleLayers,
+            shortcut: 'Ctrl+Shift+L'),
+      ]),
+      WbMenuGroup(title: '帮助', children: <Widget>[
+        item(Icons.keyboard_outlined, '快捷键', _actions.showShortcuts,
+            shortcut: '?'),
+        item(Icons.info_outline, '关于 wb-pro', _actions.showAbout),
+      ]),
+    ];
+  }
+
+  List<Widget> _moreItems({required void Function(VoidCallback) run}) {
+    Widget item(IconData icon, String label, VoidCallback? onTap,
+        {String? shortcut}) {
+      return WbMenuItem(
+        icon: icon,
+        label: label,
+        shortcut: shortcut,
+        onTap: onTap == null ? null : () => run(onTap),
+      );
+    }
+
+    return <Widget>[
+      item(Icons.redo, '重做', _controller.canRedo ? _actions.redo : null,
+          shortcut: 'Ctrl+Shift+Z'),
+      item(Icons.image_outlined, '导出 PNG', _actions.exportPng),
+      item(Icons.timeline, '导出 SVG', _actions.exportSvg),
+      item(Icons.palette_outlined, '画布底色', _actions.chooseCanvasColor),
+      item(Icons.videocam_outlined, '视频展台', _actions.openStage),
+    ];
+  }
+
+  /// 把四组菜单排成两列：左「文件 + 视图」，右「编辑 + 帮助」。
+  ///
+  /// 单列 26 项在 900px 高的窗口里要滚动才能看到「画布底色」，而它恰好是
+  /// 菜单里用得最多的一项。两列之后全部一屏可见。
+  Widget _menuColumns(List<Widget> groups) {
+    Widget column(List<Widget> parts) => Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: parts,
+          ),
+        );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        column(<Widget>[groups[0], groups[2]]),
+        column(<Widget>[groups[1], groups[3]]),
+      ],
     );
   }
 }
 
-class _CanvasColorDialog extends StatelessWidget {
-  const _CanvasColorDialog({required this.current});
+class _CanvasColorContent extends StatelessWidget {
+  const _CanvasColorContent({required this.current});
   final Color current;
 
   @override
   Widget build(BuildContext context) {
-    final subtle = WbTheme.subtleText(context);
-    return AlertDialog(
-      title: const Text('画布底色'),
-      content: SizedBox(
-        width: 372,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                for (final preset in kCanvasPresets)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: _presetCard(context, preset),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text(
-              '底色随文档保存：换主题不会改变它，导出图片时也会带上。',
-              style: TextStyle(fontSize: 12, height: 1.55, color: subtle),
-            ),
+            for (final preset in kCanvasPresets)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: _presetCard(context, preset),
+                ),
+              ),
           ],
         ),
-      ),
-      actions: <Widget>[
-        MiuixTextButton(
-          '取消',
-          onPressed: () => Navigator.of(context).pop(),
-          minWidth: 0,
-          minHeight: 0,
-          cornerRadius: 10,
-          insideMargin: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-          textStyle: const TextStyle(fontSize: 14),
+        const SizedBox(height: 16),
+        const Text(
+          '底色随文档保存：换主题不会改变它，导出图片时也会带上。',
+          style: TextStyle(
+            fontFamily: WbTheme.fontFamily,
+            fontSize: 12,
+            height: 1.55,
+            color: WbTheme.shellMuted,
+          ),
         ),
       ],
     );
@@ -1444,8 +1650,6 @@ class _CanvasColorDialog extends StatelessWidget {
 
   Widget _presetCard(BuildContext context, CanvasPreset preset) {
     final selected = preset.matches(current);
-    final accent = WbTheme.activeColor(context);
-    final subtle = WbTheme.subtleText(context);
     return MiuixPressable(
       onPressed: () => Navigator.of(context).pop(preset),
       borderRadius: BorderRadius.circular(10),
@@ -1454,13 +1658,15 @@ class _CanvasColorDialog extends StatelessWidget {
         children: <Widget>[
           AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            height: 68,
+            height: 64,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: preset.color,
               borderRadius: BorderRadius.circular(9),
               border: Border.all(
-                color: selected ? accent : WbTheme.hairline(context),
+                color: selected
+                    ? WbTheme.accentDark
+                    : Colors.white.withValues(alpha: 0.16),
                 width: selected ? 2 : 1,
               ),
             ),
@@ -1474,29 +1680,39 @@ class _CanvasColorDialog extends StatelessWidget {
           Text(
             preset.name,
             style: TextStyle(
+              fontFamily: WbTheme.fontFamily,
               fontSize: 12,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: Theme.of(context).colorScheme.onSurface,
+              color: WbTheme.shellInk,
             ),
           ),
           const SizedBox(height: 2),
-          Text(preset.hint, style: TextStyle(fontSize: 10.5, color: subtle)),
+          Text(
+            preset.hint,
+            style: const TextStyle(
+              fontFamily: WbTheme.fontFamily,
+              fontSize: 10.5,
+              color: WbTheme.shellMuted,
+            ),
+            textAlign: TextAlign.center,
+          ),
         ],
       ),
     );
   }
 }
 
-class _RenameDialog extends StatefulWidget {
-  const _RenameDialog({required this.initial});
+/// 重命名的输入框。外面的确定按钮通过 [GlobalKey] 调 [submit]。
+class _RenameContent extends StatefulWidget {
+  const _RenameContent({super.key, required this.initial});
 
   final String initial;
 
   @override
-  State<_RenameDialog> createState() => _RenameDialogState();
+  State<_RenameContent> createState() => _RenameContentState();
 }
 
-class _RenameDialogState extends State<_RenameDialog> {
+class _RenameContentState extends State<_RenameContent> {
   late final TextEditingController _text =
       TextEditingController(text: widget.initial);
 
@@ -1506,7 +1722,7 @@ class _RenameDialogState extends State<_RenameDialog> {
     super.dispose();
   }
 
-  void _submit() {
+  void submit() {
     final value = _text.text.trim();
     if (value.isEmpty) return;
     Navigator.of(context).pop(value);
@@ -1514,194 +1730,34 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('重命名白板'),
-      content: SizedBox(
-        width: 320,
-        child: TextField(
-          controller: _text,
-          autofocus: true,
-          maxLength: 60,
-          decoration: const InputDecoration(
-            labelText: '名称',
-            counterText: '',
+    return SizedBox(
+      width: 320,
+      child: TextField(
+        controller: _text,
+        autofocus: true,
+        maxLength: 60,
+        onSubmitted: (_) => submit(),
+        style: const TextStyle(
+          fontFamily: WbTheme.fontFamily,
+          fontSize: 14,
+          color: WbTheme.shellInk,
+        ),
+        cursorColor: WbTheme.accentDark,
+        decoration: InputDecoration(
+          labelText: '名称',
+          counterText: '',
+          labelStyle: const TextStyle(
+            fontFamily: WbTheme.fontFamily,
+            color: WbTheme.shellMuted,
           ),
-          onSubmitted: (_) => _submit(),
-        ),
-      ),
-      actions: <Widget>[
-        MiuixTextButton(
-          '取消',
-          onPressed: () => Navigator.of(context).pop(),
-          minWidth: 0,
-          minHeight: 0,
-          cornerRadius: 10,
-          insideMargin: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-          textStyle: const TextStyle(fontSize: 14),
-        ),
-        MiuixButton(
-          onPressed: _submit,
-          minWidth: 0,
-          minHeight: 0,
-          cornerRadius: 10,
-          insideMargin: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-          colors: MiuixButtonDefaults.buttonColorsPrimary(context),
-          child: const Text('确定', style: TextStyle(fontSize: 14)),
-        ),
-      ],
-    );
-  }
-}
-
-/// 底栏「菜单」弹出的完整入口。
-///
-/// 从 TopBar 的 MenuAnchor 搬过来：菜单按钮下沉到底栏之后，弹层方向也要跟着
-/// 变成「从下往上」。这里用分组列表而不是 MenuAnchor 的单个菜单项，是因为
-/// 底部弹层有足够的高度容纳二十多项，不需要再嵌套子菜单（原来「视图与帮助」
-/// 那一层子菜单就是为了绕开高度限制）。
-class _MainMenuSheet extends StatelessWidget {
-  const _MainMenuSheet({
-    required this.controller,
-    required this.actions,
-    required this.onToggleInspector,
-    required this.onToggleLayers,
-    required this.onRestoreAutosave,
-    required this.hasAutosave,
-  });
-
-  final EditorController controller;
-  final WbActions actions;
-  final VoidCallback onToggleInspector;
-  final VoidCallback onToggleLayers;
-
-  /// 顶栏删掉后，「恢复自动存档」从顶部提示条搬进菜单。
-  final VoidCallback onRestoreAutosave;
-  final bool hasAutosave;
-
-  @override
-  Widget build(BuildContext context) {
-    final hasSelection = controller.selection.isNotEmpty;
-    final subtle = WbTheme.subtleText(context);
-
-    Widget group(String title, List<Widget> items) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: 0.3,
-                  color: subtle,
-                ),
-              ),
-            ),
-            ...items,
-          ],
-        );
-
-    Widget item(
-      IconData icon,
-      String title,
-      VoidCallback? onTap, {
-      String? shortcut,
-      bool danger = false,
-    }) {
-      final color = onTap == null
-          ? subtle.withValues(alpha: 0.4)
-          : (danger ? const Color(0xFFE03131) : null);
-      return ListTile(
-        dense: true,
-        leading: Icon(icon, size: 19, color: color),
-        title: Text(title, style: TextStyle(fontSize: 13.5, color: color)),
-        trailing: shortcut == null
-            ? null
-            : Text(shortcut, style: TextStyle(fontSize: 11, color: subtle)),
-        onTap: onTap == null
-            ? null
-            : () {
-                Navigator.of(context).pop();
-                onTap();
-              },
-      );
-    }
-
-    return SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            // 顶栏删掉之后，文档名总得有个地方能看到。放在菜单顶部：
-            // 它本来就是「文件」这组信息的头，点一下还能直接改名。
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      controller.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: WbTheme.fontFamily,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: WbTheme.onChrome(context),
-                      ),
-                    ),
-                  ),
-                  if (controller.dirty)
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: WbTheme.activeColor(context),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            group('文件', <Widget>[
-              item(Icons.note_add_outlined, '新建', actions.newDocument, shortcut: 'Ctrl+N'),
-              item(Icons.folder_open_outlined, '打开…', actions.openDocument, shortcut: 'Ctrl+O'),
-              if (hasAutosave)
-                item(Icons.restore, '恢复自动存档…', onRestoreAutosave),
-              item(Icons.drive_file_rename_outline, '重命名…', actions.renameDocument),
-              item(Icons.save_outlined, '保存', actions.save, shortcut: 'Ctrl+S'),
-              item(Icons.save_as_outlined, '另存为…', actions.saveAs, shortcut: 'Ctrl+Shift+S'),
-              item(Icons.image_outlined, '导出 PNG…', actions.exportPng, shortcut: 'Ctrl+E'),
-              item(Icons.timeline, '导出 SVG…', actions.exportSvg),
-              item(Icons.add_photo_alternate_outlined, '插入图片…', actions.importImage),
-              item(Icons.videocam_outlined, '视频展台…', actions.openStage, shortcut: 'Ctrl+Shift+V'),
-            ]),
-            group('编辑', <Widget>[
-              item(Icons.undo, '撤销', controller.canUndo ? actions.undo : null, shortcut: 'Ctrl+Z'),
-              item(Icons.redo, '重做', controller.canRedo ? actions.redo : null, shortcut: 'Ctrl+Shift+Z'),
-              item(Icons.content_cut, '剪切', hasSelection ? actions.cutSelection : null, shortcut: 'Ctrl+X'),
-              item(Icons.content_copy, '复制', hasSelection ? actions.copySelection : null, shortcut: 'Ctrl+C'),
-              item(Icons.content_paste, '粘贴', actions.paste, shortcut: 'Ctrl+V'),
-              item(Icons.copy_all_outlined, '创建副本', hasSelection ? actions.duplicateSelection : null, shortcut: 'Ctrl+D'),
-              item(Icons.delete_outline, '删除', hasSelection ? actions.deleteSelection : null, shortcut: 'Del', danger: true),
-              item(Icons.select_all, '全选', actions.selectAll, shortcut: 'Ctrl+A'),
-              item(Icons.palette_outlined, '画布底色…', actions.chooseCanvasColor),
-            ]),
-            group('视图', <Widget>[
-              item(Icons.grid_on, controller.showGrid ? '隐藏网格' : '显示网格', actions.toggleGrid, shortcut: 'Ctrl+G'),
-              item(Icons.straighten, controller.snapToGrid ? '关闭吸附' : '吸附到网格', actions.toggleSnap, shortcut: 'Ctrl+Shift+G'),
-              item(Icons.align_horizontal_left, controller.smartGuides ? '关闭智能参考线' : '开启智能参考线', actions.toggleGuides),
-              item(Icons.tune, '属性面板', onToggleInspector, shortcut: 'Ctrl+Alt+P'),
-              item(Icons.layers_outlined, '图层面板', onToggleLayers, shortcut: 'Ctrl+Shift+L'),
-            ]),
-            group('帮助', <Widget>[
-              item(Icons.keyboard_outlined, '快捷键', actions.showShortcuts, shortcut: '?'),
-              item(Icons.info_outline, '关于 wb-pro', actions.showAbout),
-            ]),
-            const SizedBox(height: 12),
-          ],
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: WbTheme.accentDark),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+          ),
         ),
       ),
     );

@@ -5,16 +5,17 @@ import 'theme.dart';
 
 /// 统一的悬浮提示。
 ///
-/// miuix 的 tooltip 走 Overlay，会自己处理越界翻转；Material 的 Tooltip 在
-/// 屏幕边缘经常被裁掉一半。
+/// 用 Material 的 [Tooltip]，不用 miuix 的：1.3 的 `MiuixTooltipBox` 在
+/// `didUpdateWidget` 里无条件 `OverlayEntry.markNeedsBuild()` —— 只要提示
+/// 正在显示（鼠标悬停 420ms 以上），宿主卡片再被重建一次就会撞上「build
+/// 期间 markNeedsBuild」，整条底栏变成红屏。样式由 `tooltipTheme` 统一，
+/// 圆角、底色、字号和 miuix 那套已经对齐。
 Widget _tip({required String message, required Widget child}) {
   if (message.isEmpty) return child;
-  return MiuixTooltipBox(
-    positioning: MiuixTooltipAnchorPosition.below,
-    tooltip: (context, scope) => MiuixPlainTooltip(
-      scope: scope,
-      child: Text(message),
-    ),
+  return Tooltip(
+    message: message,
+    waitDuration: const Duration(milliseconds: 420),
+    preferBelow: true,
     child: child,
   );
 }
@@ -578,13 +579,20 @@ class WbPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: width,
-      decoration: WbTheme.chromeDecoration(context),
-      padding: padding,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(WbTheme.radius),
-        child: child,
+    // 面板要「吃掉」落在它上面的点击：否则点到面板空白处（比如分段控件
+    // 两个 tab 之间的缝），事件会穿透到画布，把选中清掉，用户看到的是
+    // 「刚点了一下属性，选中就没了」，而属性明明已经改上去了。
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {},
+      child: Container(
+        width: width,
+        decoration: WbTheme.chromeDecoration(context),
+        padding: padding,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(WbTheme.radius),
+          child: child,
+        ),
       ),
     );
   }

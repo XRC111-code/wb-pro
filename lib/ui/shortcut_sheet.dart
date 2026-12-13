@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_miuix/miuix.dart';
 
+import 'dialog.dart';
 import 'theme.dart';
 
 class _Shortcut {
@@ -66,162 +66,163 @@ const List<_Group> _shortcuts = <_Group>[
 ];
 
 Future<void> showShortcutsDialog(BuildContext context) {
-  return showDialog<void>(
+  return showWbDialog<void>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('快捷键'),
-      contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-      content: SizedBox(
-        width: 620,
-        child: SingleChildScrollView(
-          child: Wrap(
-            spacing: 28,
-            runSpacing: 18,
-            children: <Widget>[
-              for (final group in _shortcuts)
-                SizedBox(
-                  width: 270,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        group.title,
-                        style: TextStyle(
+    title: '快捷键',
+    width: 560,
+    child: SizedBox(
+      width: 520,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (final group in _shortcuts) ...<Widget>[
+            Text(
+              group.title,
+              style: const TextStyle(
+                fontFamily: WbTheme.fontFamily,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.4,
+                color: WbTheme.accentDark,
+              ),
+            ),
+            const SizedBox(height: 5),
+            for (final item in group.items)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2.5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    SizedBox(
+                      width: 156,
+                      child: Text(
+                        item.keys,
+                        style: const TextStyle(
+                          fontFamily: WbTheme.fontFamily,
                           fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.4,
-                          color: WbTheme.subtleText(context),
+                          color: WbTheme.shellInk,
+                          fontFeatures: <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      for (final item in group.items)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              SizedBox(
-                                width: 140,
-                                child: Text(
-                                  item.keys,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontFeatures: <FontFeature>[
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  item.description,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: WbTheme.subtleText(context),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        item.description,
+                        style: const TextStyle(
+                          fontFamily: WbTheme.fontFamily,
+                          fontSize: 12,
+                          height: 1.45,
+                          color: WbTheme.shellMuted,
                         ),
-                    ],
-                  ),
+                      ),
+                    ),
+                  ],
                 ),
-            ],
-          ),
-        ),
+              ),
+            const SizedBox(height: 14),
+          ],
+        ],
       ),
-      actions: <Widget>[
-        MiuixButton(
-          onPressed: () => Navigator.of(context).pop(),
-          minWidth: 0,
-          minHeight: 0,
-          cornerRadius: 10,
-          insideMargin: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-          colors: MiuixButtonDefaults.buttonColorsPrimary(context),
-          child: const Text('知道了', style: TextStyle(fontSize: 14)),
-        ),
-      ],
     ),
+    actions: <Widget>[
+      WbDialogAction(
+        label: '知道了',
+        primary: true,
+        onPressed: () => Navigator.of(context).pop(),
+      ),
+    ],
   );
 }
 
 Future<void> showAboutWbPro(BuildContext context) {
-  return showDialog<void>(
+  return showWbDialog<void>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Row(
-        children: <Widget>[
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: <Color>[Color(0xFF4C8DFF), Color(0xFF2F5BFF)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Icon(Icons.gesture, size: 18, color: Colors.white),
-          ),
-          const SizedBox(width: 10),
-          const Text('wb-pro'),
-        ],
-      ),
-      content: SizedBox(
-        width: 380,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+    title: '关于 wb-pro',
+    width: 420,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Row(
           children: <Widget>[
-            Text(
-              '跨平台无限画布白板 · 1.6.0',
-              style: TextStyle(fontSize: 13, color: WbTheme.subtleText(context)),
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: <Color>[Color(0xFF4C8DFF), Color(0xFF2F5BFF)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.gesture, size: 18, color: Colors.white),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(width: 10),
             const Text(
-              '手绘、形状、箭头、文本、便签与图片，全部落在同一块无限画布上。'
-              '文档保存为自包含的 .wbpro（图片内嵌），也可以导出 PNG 与可编辑的 SVG。',
-              style: TextStyle(fontSize: 13, height: 1.6),
-            ),
-            const SizedBox(height: 14),
-            const Text(
-              'Flutter 构建，同一套代码运行在 Windows、macOS、Linux 与 Android 上。',
-              style: TextStyle(fontSize: 13, height: 1.6),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              'github.com/XRC111-code/wb-pro',
-              style: TextStyle(fontSize: 12, color: WbTheme.activeColor(context)),
-            ),
-            const SizedBox(height: 16),
-            Divider(height: 1, color: WbTheme.hairline(context)),
-            const SizedBox(height: 12),
-            // HarmonyOS Sans 的许可要求在使用它的软件里给出显著署名。
-            Text(
-              '界面字体 HarmonyOS Sans SC © 2021 华为终端有限公司，依据 HarmonyOS Sans 字体许可协议使用。'
-              '界面组件基于 miuix Flutter 移植版（Apache-2.0）。',
+              '1.6.0',
               style: TextStyle(
-                fontSize: 11,
-                height: 1.6,
-                color: WbTheme.subtleText(context),
+                fontFamily: WbTheme.fontFamily,
+                fontSize: 13,
+                color: WbTheme.shellMuted,
               ),
             ),
           ],
         ),
-      ),
-      actions: <Widget>[
-        MiuixButton(
-          onPressed: () => Navigator.of(context).pop(),
-          minWidth: 0,
-          minHeight: 0,
-          cornerRadius: 10,
-          insideMargin: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-          colors: MiuixButtonDefaults.buttonColorsPrimary(context),
-          child: const Text('关闭', style: TextStyle(fontSize: 14)),
+        const SizedBox(height: 14),
+        const Text(
+          '手绘、荧光笔、形状、箭头、文本、便签与图片，全部落在同一块无限画布上。'
+          '文档保存为自包含的 .wbpro（图片内嵌），也可以导出 PNG 与可编辑的 SVG。',
+          style: TextStyle(
+            fontFamily: WbTheme.fontFamily,
+            fontSize: 13,
+            height: 1.6,
+            color: WbTheme.shellInk,
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'Flutter 构建，同一套代码运行在 Windows、macOS、Linux 与 Android 上。',
+          style: TextStyle(
+            fontFamily: WbTheme.fontFamily,
+            fontSize: 13,
+            height: 1.6,
+            color: WbTheme.shellInk,
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Text(
+          'github.com/XRC111-code/wb-pro',
+          style: TextStyle(
+            fontFamily: WbTheme.fontFamily,
+            fontSize: 12,
+            color: WbTheme.accentDark,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+        const SizedBox(height: 12),
+        // HarmonyOS Sans 的许可要求在使用它的软件里给出显著署名。
+        const Text(
+          '界面字体 HarmonyOS Sans SC © 2021 华为终端有限公司，依据 HarmonyOS Sans 字体许可协议使用。'
+          '界面组件基于 miuix Flutter 移植版（Apache-2.0）。',
+          style: TextStyle(
+            fontFamily: WbTheme.fontFamily,
+            fontSize: 11,
+            height: 1.6,
+            color: WbTheme.shellMuted,
+          ),
         ),
       ],
     ),
+    actions: <Widget>[
+      WbDialogAction(
+        label: '关闭',
+        primary: true,
+        onPressed: () => Navigator.of(context).pop(),
+      ),
+    ],
   );
 }
