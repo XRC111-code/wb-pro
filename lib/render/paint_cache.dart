@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:flutter/painting.dart';
 
 import '../model/element.dart';
+import '../model/ink.dart';
 
 /// 笔迹路径缓存。
 ///
@@ -21,6 +22,8 @@ class StrokePathCache {
   static final LinkedHashMap<int, _PathEntry> _strokes =
       LinkedHashMap<int, _PathEntry>();
   static final LinkedHashMap<int, _PathEntry> _outlines =
+      LinkedHashMap<int, _PathEntry>();
+  static final LinkedHashMap<int, _PathEntry> _tapered =
       LinkedHashMap<int, _PathEntry>();
 
   /// 等宽笔迹的描边路径。
@@ -43,6 +46,15 @@ class StrokePathCache {
         element.pressures,
         element.strokeWidth,
         () => build(element.points, element.pressures, element.strokeWidth),
+      );
+
+  /// 墨迹笔迹的丝带轮廓。
+  static Path taperedPath(StrokeElement element) => _resolve(
+        _tapered,
+        element.points,
+        element.pressures,
+        element.strokeWidth,
+        () => taperedInkPath(element.points, element.pressures, element.strokeWidth),
       );
 
   static Path _resolve(
@@ -74,6 +86,7 @@ class StrokePathCache {
   static void clear() {
     _strokes.clear();
     _outlines.clear();
+    _tapered.clear();
   }
 }
 

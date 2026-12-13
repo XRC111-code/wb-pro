@@ -119,6 +119,32 @@ String _strokeToSvg(StrokeElement e) {
     return buffer.toString();
   }
 
+  if (e.inkStyle == InkStyle.taper) {
+    // 墨迹笔迹：屏幕上是二次贝塞尔轮廓，SVG 里用足够密的折线近似，
+    // 再补两端圆帽。和屏幕共用同一份半宽/法线计算，不会出现「画布上
+    // 有锋、导出变等宽」。
+    final g = computeTaperedInk(e.points, e.pressures, e.strokeWidth);
+    final outline = taperedInkOutlinePoints(g);
+    if (outline.length >= 3) {
+      final d = StringBuffer();
+      for (var i = 0; i < outline.length; i++) {
+        final p = outline[i];
+        d.write(i == 0 ? 'M ' : ' L ');
+        d.write('${_n(left + p.dx)} ${_n(top + p.dy)}');
+      }
+      d.write(' Z');
+      buffer.writeln('    <path d="$d" fill="$color" fill-opacity="$alpha"/>');
+    }
+    final caps = taperedInkCaps(g);
+    buffer.writeln('    <circle cx="${_n(left + g.centers.first.dx)}" '
+        'cy="${_n(top + g.centers.first.dy)}" r="${_n(caps.start)}" '
+        'fill="$color" fill-opacity="$alpha"/>');
+    buffer.writeln('    <circle cx="${_n(left + g.centers.last.dx)}" '
+        'cy="${_n(top + g.centers.last.dy)}" r="${_n(caps.end)}" '
+        'fill="$color" fill-opacity="$alpha"/>');
+    return buffer.toString();
+  }
+
   if (e.hasPressure) {
     // 压感笔迹在画布上是填充轮廓；导出也必须是填充，否则粗细变化会丢。
     // 两端的小圆盖单独补，和屏幕上那两个 drawCircle 一一对应。

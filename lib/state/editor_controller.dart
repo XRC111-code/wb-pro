@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../model/canvas_style.dart';
 import '../model/element.dart';
 import '../model/geometry.dart';
+import '../model/ink.dart';
 import '../model/ink_ops.dart';
 import '../model/snap_guides.dart';
 import '../model/text_metrics.dart';
@@ -69,6 +70,7 @@ class DrawStyle {
     this.cornerRadius = 12,
     this.noteColor = const Color(0xFFFFE08A),
     this.roughness = 0,
+    this.inkStyle = InkStyle.smooth,
   });
 
   final Color stroke;
@@ -82,6 +84,9 @@ class DrawStyle {
   /// 手绘强度。0 是几何描边，1 左右是「马克笔手绘」。
   final double roughness;
 
+  /// 新笔迹用哪套笔迹算法（见 [InkStyle]）。
+  final InkStyle inkStyle;
+
   DrawStyle copyWith({
     Color? stroke,
     Color? fill,
@@ -92,6 +97,7 @@ class DrawStyle {
     double? cornerRadius,
     Color? noteColor,
     double? roughness,
+    InkStyle? inkStyle,
   }) =>
       DrawStyle(
         stroke: stroke ?? this.stroke,
@@ -102,6 +108,7 @@ class DrawStyle {
         cornerRadius: cornerRadius ?? this.cornerRadius,
         noteColor: noteColor ?? this.noteColor,
         roughness: roughness ?? this.roughness,
+        inkStyle: inkStyle ?? this.inkStyle,
       );
 }
 
@@ -860,6 +867,7 @@ class EditorController extends ChangeNotifier {
     double? cornerRadius,
     Color? noteColor,
     double? roughness,
+    InkStyle? inkStyle,
     bool record = true,
   }) {
     final nextStyle = _style.copyWith(
@@ -872,6 +880,7 @@ class EditorController extends ChangeNotifier {
       cornerRadius: cornerRadius,
       noteColor: noteColor,
       roughness: roughness,
+      inkStyle: inkStyle,
     );
     _style = nextStyle;
 
@@ -887,6 +896,7 @@ class EditorController extends ChangeNotifier {
         StrokeElement s => s.copyWith(
             color: stroke ?? s.color,
             strokeWidth: strokeWidth ?? s.strokeWidth,
+            inkStyle: s.highlighter ? null : (inkStyle ?? s.inkStyle),
           ),
         ShapeElement s => s.copyWith(
             stroke: stroke ?? s.stroke,
@@ -1038,6 +1048,7 @@ class EditorController extends ChangeNotifier {
       strokeWidth: width,
       pressures: usable ? List<double>.unmodifiable(pressures) : const <double>[],
       highlighter: highlighter,
+      inkStyle: highlighter ? InkStyle.smooth : _style.inkStyle,
     );
   }
 

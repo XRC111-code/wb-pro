@@ -134,6 +134,16 @@ void _paintStroke(Canvas canvas, StrokeElement stroke, bool? darkCanvas) {
     return;
   }
 
+  if (stroke.inkStyle == InkStyle.taper) {
+    // 墨迹笔迹：整条丝带一次填充，起笔收笔都有锋。即使没有压感数据也走
+    // 这里 —— 收锋本身就是「笔锋」的一部分，和有没有压感无关。
+    canvas.drawPath(
+      StrokePathCache.taperedPath(stroke),
+      _fillPaint(stroke.color, stroke.opacity),
+    );
+    return;
+  }
+
   if (stroke.hasPressure) {
     // 有压感时画的是填充轮廓，不是描边：粗细沿笔画变化，一条 stroke 做
     // 不到。两端各补一个圆盖，否则轮廓的起止是平的，看着像被切了一刀。

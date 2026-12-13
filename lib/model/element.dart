@@ -5,6 +5,7 @@ import 'dart:ui';
 
 import '../util/color_utils.dart';
 import 'geometry.dart';
+import 'ink.dart';
 
 /// 元素类型。序列化时用 [name]，增删枚举会让旧文档读不出来，所以只在
 /// 末尾追加，不改名。
@@ -26,6 +27,16 @@ Offset _offset(Object? v) {
   if (v is List && v.length >= 2) return Offset(_num(v[0]), _num(v[1]));
   if (v is Map) return Offset(_num(v['x']), _num(v['y']));
   return Offset.zero;
+}
+
+/// 笔迹风格容错：缺字段、或者来自更新版本的未知值，都退回「平滑」。
+InkStyle _inkStyle(Object? v) {
+  if (v is String) {
+    for (final style in InkStyle.values) {
+      if (style.name == v) return style;
+    }
+  }
+  return InkStyle.smooth;
 }
 
 /// 白板元素。
@@ -177,6 +188,7 @@ class StrokeElement extends WbElement {
     required this.strokeWidth,
     this.pressures = const <double>[],
     this.highlighter = false,
+    this.inkStyle = InkStyle.smooth,
     super.rotation,
     super.opacity,
     super.visible,
@@ -195,6 +207,10 @@ class StrokeElement extends WbElement {
   /// 画法之外的一切（移动、缩放、擦除、导出、图层）都和笔迹完全一样，多一个
   /// 类型只会让所有 switch 多一份重复分支。
   final bool highlighter;
+
+  /// 渲染方式。存进元素而不是全局开关：同一页上可以既有水笔也有板书笔，
+  /// 换台机器打开也不会因为对方的默认设置而变形。
+  final InkStyle inkStyle;
 
   /// 每个采样点的压力（0..1），与 [points] 按下标对应。
   ///
@@ -261,6 +277,7 @@ class StrokeElement extends WbElement {
     double? strokeWidth,
     List<double>? pressures,
     bool? highlighter,
+    InkStyle? inkStyle,
   }) =>
       StrokeElement(
         id: id ?? this.id,
@@ -270,6 +287,7 @@ class StrokeElement extends WbElement {
         strokeWidth: strokeWidth ?? this.strokeWidth,
         pressures: pressures ?? this.pressures,
         highlighter: highlighter ?? this.highlighter,
+        inkStyle: inkStyle ?? this.inkStyle,
         rotation: rotation ?? this.rotation,
         opacity: opacity ?? this.opacity,
         visible: visible ?? this.visible,
@@ -297,6 +315,7 @@ class StrokeElement extends WbElement {
       'color': argbOf(color),
       'width': strokeWidth,
       if (highlighter) 'marker': true,
+      if (inkStyle != InkStyle.smooth) 'ink': inkStyle.name,
       // 压力值直接存 0..3 位小数就够了；存满精度会让一条长笔迹的 JSON
       // 膨胀一倍，而肉眼根本分不出千分之一粗细的差别。
       if (pressures.isNotEmpty)
@@ -336,6 +355,7 @@ class StrokeElement extends WbElement {
       // 粗细乱跳的线。
       pressures: pressures.length == points.length ? pressures : const <double>[],
       highlighter: _bool(json['marker']),
+      inkStyle: _inkStyle(json['ink']),
       rotation: rotation,
       opacity: opacity,
       visible: _bool(json['visible'], true),

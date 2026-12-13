@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../model/element.dart';
+import '../model/ink.dart';
 import '../model/ink_ops.dart';
 import '../state/editor_controller.dart';
 import 'theme.dart';
@@ -249,7 +250,32 @@ class InspectorPanel extends StatelessWidget {
               ),
             ),
             if (single is TextElement) _textStyleSection(context, single),
-            if (single is StrokeElement) _inkSection(context, single),
+            if (single is StrokeElement && !single.highlighter) ...<Widget>[
+              WbSection(
+                title: '笔迹',
+                child: WbSegmented<InkStyle>(
+                  value: single.inkStyle,
+                  onChanged: (value) => controller.applyStyle(inkStyle: value),
+                  options: const <WbSegmentedOption<InkStyle>>[
+                    WbSegmentedOption(InkStyle.smooth, '平滑'),
+                    WbSegmentedOption(InkStyle.taper, '墨迹'),
+                  ],
+                ),
+              ),
+              _inkSection(context, single),
+            ] else if (!hasSelection && controller.tool == ToolKind.pen)
+              // 没选中任何东西时，这两项改的是「下一笔」的默认值。
+              WbSection(
+                title: '笔迹',
+                child: WbSegmented<InkStyle>(
+                  value: style.inkStyle,
+                  onChanged: (value) => controller.applyStyle(inkStyle: value),
+                  options: const <WbSegmentedOption<InkStyle>>[
+                    WbSegmentedOption(InkStyle.smooth, '平滑'),
+                    WbSegmentedOption(InkStyle.taper, '墨迹'),
+                  ],
+                ),
+              ),
             if (hasSelection)
               _section(
                 context,
